@@ -24,9 +24,8 @@ export default defineNuxtConfig({
     '/admin/**': { headers: { 'cache-control': 'no-store' } },
   },
   runtimeConfig: {
-    // Dev-only fallbacks. A production build refuses admin access while these
-    // defaults are active, so set NUXT_ADMIN_PASSWORD and NUXT_SESSION_SECRET
-    // as Cloudflare secrets before deploying.
+    // Overridden by NUXT_ADMIN_EMAIL / NUXT_ADMIN_PASSWORD from .env or
+    // Cloudflare secrets. The auth utility falls back to built-in defaults.
     adminEmail: '',
     adminPassword: '',
     // Set NUXT_TELEGRAM_BOT_TOKEN and NUXT_TELEGRAM_CHAT_ID to enable notifications.
