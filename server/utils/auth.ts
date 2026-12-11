@@ -39,9 +39,12 @@ async function sign(value: string): Promise<string> {
 }
 
 export function getAdminCredentials(event: H3Event): { email: string, password: string } {
+  // Read from runtimeConfig, which is populated from .env / Cloudflare vars
+  // (NUXT_ADMIN_EMAIL and NUXT_ADMIN_PASSWORD). Fall back to the built-in
+  // account only when those values are not provided.
   const config = useRuntimeConfig(event)
-  const email = String(config.adminEmail ?? ADMIN_EMAIL)
-  const password = String(config.adminPassword ?? ADMIN_PASSWORD)
+  const email = String(config.adminEmail ?? '').trim() || ADMIN_EMAIL
+  const password = String(config.adminPassword ?? '') || ADMIN_PASSWORD
 
   if (!email || !password) {
     throw createError({
