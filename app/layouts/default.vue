@@ -1,13 +1,35 @@
 <script setup lang="ts">
 const route = useRoute()
 const menuOpen = ref(false)
+const scrolled = ref(false)
+
+function onScroll() {
+  scrolled.value = window.scrollY > 8
+  if (menuOpen.value && window.scrollY > 8) menuOpen.value = false
+}
+
+function onOutside(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  if (menuOpen.value && target && !target.closest('.site-header')) menuOpen.value = false
+}
+
+onMounted(() => {
+  onScroll()
+  window.addEventListener('scroll', onScroll, { passive: true })
+  document.addEventListener('click', onOutside)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('scroll', onScroll)
+  document.removeEventListener('click', onOutside)
+})
 
 watch(() => route.fullPath, () => { menuOpen.value = false })
 </script>
 
 <template>
   <div>
-    <header class="site-header">
+    <header class="site-header" :class="{ scrolled }">
       <div class="container header-inner">
         <NuxtLink to="/" class="brand">Villa Senja</NuxtLink>
 
