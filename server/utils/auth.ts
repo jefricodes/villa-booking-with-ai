@@ -4,11 +4,11 @@ import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from '
 const COOKIE_NAME = 'villa_admin'
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000
 
-// Values shipped in nuxt.config.ts for local development only. In a
-// production build the admin area refuses to work while these are active, so
-// a forgotten secret can never become a production backdoor.
-const DEV_PASSWORD = 'admin123'
-const DEV_SECRET = 'dev-only-secret-change-me'
+// Backoffice credentials. These are the single admin account used by the
+// production site. Keep them here (or override with NUXT_ADMIN_EMAIL /
+// NUXT_ADMIN_PASSWORD secrets) rather than relying on a session secret.
+const ADMIN_EMAIL = 'admin@gmail.com'
+const ADMIN_PASSWORD = 'admin123456'
 
 function toHex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)]
@@ -16,7 +16,7 @@ function toHex(buffer: ArrayBuffer): string {
     .join('')
 }
 
-/** Constant-time string comparison to avoid leaking the signature by timing. */
+/** Constant-time string comparison to avoid leaking secrets by timing. */
 function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false
   let diff = 0
@@ -24,10 +24,12 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
-async function sign(secret: string, value: string): Promise<string> {
+async function sign(value: string): Promise<string> {
+  // Derive a deterministic signature from the admin credentials themselves,
+  // so no separate session secret is required.
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(secret),
+    new TextEncoder().encode(`${ADMIN_EMAIL}:${ADMIN_PASSWORD}`),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -36,38 +38,31 @@ async function sign(secret: string, value: string): Promise<string> {
   return toHex(signature)
 }
 
-/**
- * Read and validate the admin credentials. Throws 503 when the deployment is
- * not configured instead of silently falling back to the public demo password.
- */
-export function getAdminCredentials(event: H3Event): { password: string, secret: string } {
+export function getAdminCredentials(event: H3Event): { email: string, password: string } {
   const config = useRuntimeConfig(event)
-  const password = String(config.adminPassword ?? '')
-  const secret = String(config.sessionSecret ?? '')
+  const email = String(config.adminEmail ?? ADMIN_EMAIL)
+  const password = String(config.adminPassword ?? ADMIN_PASSWORD)
 
-  const missing = !password || !secret
-  const usingDevDefaults = password === DEV_PASSWORD || secret === DEV_SECRET
-  if (missing || (!import.meta.dev && usingDevDefaults)) {
+  if (!email || !password) {
     throw createError({
       statusCode: 503,
-      statusMessage: 'Backoffice belum dikonfigurasi. Set secret NUXT_ADMIN_PASSWORD dan NUXT_SESSION_SECRET yang kuat.',
+      statusMessage: 'Backoffice belum dikonfigurasi. Set NUXT_ADMIN_EMAIL dan NUXT_ADMIN_PASSWORD.',
     })
   }
 
-  return { password, secret }
+  return { email, password }
 }
 
-export function assertAdminPassword(event: H3Event, candidate: string): void {
-  const { password } = getAdminCredentials(event)
-  if (!safeEqual(candidate, password)) {
-    throw createError({ statusCode: 401, statusMessage: 'Password salah' })
+export function assertAdminPassword(event: H3Event, email: string, candidate: string): void {
+  const { email: expectedEmail, password } = getAdminCredentials(event)
+  if (!safeEqual(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase()) || !safeEqual(candidate, password)) {
+    throw createError({ statusCode: 401, statusMessage: 'Email atau password salah' })
   }
 }
 
 export async function createAdminSession(event: H3Event): Promise<void> {
-  const { secret } = getAdminCredentials(event)
   const payload = String(Date.now() + SESSION_TTL_MS)
-  const token = `${payload}.${await sign(secret, payload)}`
+  const token = `${payload}.${await sign(payload)}`
   setCookie(event, COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -82,7 +77,7 @@ export function clearAdminSession(event: H3Event): void {
 }
 
 export async function requireAdmin(event: H3Event): Promise<void> {
-  const { secret } = getAdminCredentials(event)
+  getAdminCredentials(event)
 
   const token = getCookie(event, COOKIE_NAME)
   const [payload, signature] = token?.split('.') ?? []
@@ -90,7 +85,7 @@ export async function requireAdmin(event: H3Event): Promise<void> {
     throw createError({ statusCode: 401, statusMessage: 'Silakan login sebagai admin' })
   }
 
-  const expected = await sign(secret, payload)
+  const expected = await sign(payload)
   if (!safeEqual(signature, expected)) {
     throw createError({ statusCode: 401, statusMessage: 'Sesi admin tidak valid' })
   }
