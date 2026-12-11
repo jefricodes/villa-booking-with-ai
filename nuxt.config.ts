@@ -27,8 +27,8 @@ export default defineNuxtConfig({
     // Dev-only fallbacks. A production build refuses admin access while these
     // defaults are active, so set NUXT_ADMIN_PASSWORD and NUXT_SESSION_SECRET
     // as Cloudflare secrets before deploying.
-    adminEmail: 'admin@gmail.com',
-    adminPassword: 'admin123456',
+    adminEmail: '',
+    adminPassword: '',
     // Set NUXT_TELEGRAM_BOT_TOKEN and NUXT_TELEGRAM_CHAT_ID to enable notifications.
     telegramBotToken: '',
     telegramChatId: '',
