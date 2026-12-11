@@ -150,6 +150,13 @@ small { font-size: .8rem; }
   background: color-mix(in srgb, var(--paper) 94%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background-color .2s ease, box-shadow .2s ease;
+}
+/* Once scrolled, use a fully opaque bar so content never shows through. */
+.site-header.scrolled {
+  background: var(--paper);
+  box-shadow: 0 4px 18px rgba(22, 26, 23, .06);
 }
 .header-inner {
   display: flex;
@@ -938,6 +945,7 @@ tbody tr:hover { background: #fbf9f4; }
     padding: .4rem 1rem 1rem;
     border-bottom: 1px solid var(--line);
     background: var(--paper);
+    box-shadow: 0 8px 18px rgba(22, 26, 23, .08);
     font-size: .7rem;
   }
   .site-nav.open { display: flex; }
