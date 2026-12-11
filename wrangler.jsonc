@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "villa-booking",
+  "main": ".output/server/index.mjs",
+  "compatibility_date": "2025-07-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".output/public",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "villa-booking-ai",
+      "database_id": "e070be94-083e-4ac3-b573-88ed6ce44df9",
+      "migrations_dir": "server/database/migrations"
+    }
+  ]
+}

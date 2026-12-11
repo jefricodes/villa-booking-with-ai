@@ -1,0 +1,15 @@
+import { readBody } from 'h3'
+import { z } from 'zod'
+import { assertAdminPassword, createAdminSession } from '../../utils/auth'
+import { parseInput } from '../../utils/validation'
+
+const loginInput = z.object({
+  password: z.string().min(1),
+})
+
+export default defineEventHandler(async (event) => {
+  const { password } = parseInput(loginInput, await readBody(event))
+  assertAdminPassword(event, password)
+  await createAdminSession(event)
+  return { ok: true }
+})

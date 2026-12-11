@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796955539853,
+      "tag": "0000_previous_nightshade",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796956852444,
+      "tag": "0001_wandering_domino",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796962559200,
+      "tag": "0002_nebulous_revanche",
+      "breakpoints": true
+    }
+  ]
+}
