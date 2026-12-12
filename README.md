@@ -215,9 +215,9 @@ dan database D1 sendiri. Blok paling atas = **production** (default
 
 | Environment | Worker | Database D1 | Deploy |
 | --- | --- | --- | --- |
-| development | `villa-booking-dev` | `villa-booking-dev` | `npm run deploy:dev` |
-| staging | `villa-booking-preview` | `villa-booking-preview` | `npm run deploy:staging` |
-| production | `villa-booking` | `villa-booking-ai` | `npm run deploy` |
+| development | `villa-booking-with-ai-dev` | `villa-booking-dev` | `npm run deploy:dev` |
+| staging | `villa-booking-with-ai-staging` | `villa-booking-preview` | `npm run deploy:staging` |
+| production | `villa-booking-with-ai` | `villa-booking-ai` | `npm run deploy` |
 
 Aturan penting: **jangan pernah menyalin `database_id` antar blok**. Dua
 hostname yang menampilkan Villa Senja tapi berbagi satu database berarti uji
