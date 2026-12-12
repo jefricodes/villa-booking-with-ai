@@ -1,5 +1,5 @@
 <script setup lang="ts">
-definePageMeta({ middleware: 'admin', layout: 'admin' })
+definePageMeta({ layout: 'admin' })
 
 const { data: bookings, refresh, pending } = await useFetch<any[]>('/api/admin/bookings')
 

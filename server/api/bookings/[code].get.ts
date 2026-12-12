@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings, villas } from '../../database/schema'
 import { expireStaleBookings } from '../../utils/bookings'
+import { sanitizeBookingForPublic } from '../../utils/sanitize'
 
 export default defineEventHandler(async (event) => {
   const code = (getRouterParam(event, 'code') ?? '').toUpperCase()
@@ -19,5 +20,5 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
 
-  return { ...row.booking, villa: row.villa }
+  return sanitizeBookingForPublic({ ...row.booking, villa: row.villa })
 })

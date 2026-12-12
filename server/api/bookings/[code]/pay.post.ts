@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings, villas } from '../../../database/schema'
-import { expireStaleBookings } from '../../../utils/bookings'
+import { confirmBookingIfPending, expireStaleBookings } from '../../../utils/bookings'
 import { formatDateID, formatIDR } from '../../../utils/dates'
 import { escapeTelegramHtml, notifyTelegram } from '../../../utils/telegram'
+import { sanitizeBookingForPublic } from '../../../utils/sanitize'
 
 /**
  * Simulated payment: there is no payment gateway, the booking is simply
@@ -19,24 +20,27 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
   if (booking.status === 'cancelled') {
-    throw createError({ statusCode: 400, statusMessage: 'Reservasi sudah dibatalkan' })
+    throw createError({ statusCode: 409, statusMessage: 'Reservasi sudah dibatalkan dan tidak bisa dikonfirmasi' })
   }
   if (booking.status === 'expired') {
     throw createError({
-      statusCode: 410,
+      statusCode: 409,
       statusMessage: 'Waktu pembayaran 15 menit sudah habis. Villa sudah dilepas, silakan pesan ulang.',
     })
   }
   if (booking.status === 'confirmed') {
-    return booking
+    return sanitizeBookingForPublic(booking)
   }
 
-  const updated = await db
-    .update(bookings)
-    .set({ status: 'confirmed', paidAt: new Date().toISOString() })
-    .where(eq(bookings.id, booking.id))
-    .returning()
-    .get()
+  // Atomic guard: only a still-pending, not-yet-expired booking can be
+  // confirmed. A stale request that lost the race gets null here.
+  const updated = await confirmBookingIfPending(db, booking.id)
+  if (!updated) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Reservasi tidak bisa dikonfirmasi karena sudah kedaluwarsa atau dibatalkan',
+    })
+  }
 
   const villa = await db.select().from(villas).where(eq(villas.id, booking.villaId)).get()
 
@@ -50,5 +54,5 @@ export default defineEventHandler(async (event) => {
     'Status: Terkonfirmasi ✅',
   ].join('\n'))
 
-  return updated
+  return sanitizeBookingForPublic({ ...updated, villa })
 })

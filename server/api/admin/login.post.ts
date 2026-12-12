@@ -10,7 +10,7 @@ const loginInput = z.object({
 
 export default defineEventHandler(async (event) => {
   const { email, password } = parseInput(loginInput, await readBody(event))
-  assertAdminPassword(event, email, password)
+  await assertAdminPassword(event, email, password)
   await createAdminSession(event)
   return { ok: true }
 })

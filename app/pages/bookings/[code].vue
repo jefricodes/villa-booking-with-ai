@@ -179,10 +179,7 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
             <div class="spec"><span>Check-in</span><strong>{{ formatDateID(booking.checkIn) }}</strong></div>
             <div class="spec"><span>Check-out</span><strong>{{ formatDateID(booking.checkOut) }}</strong></div>
             <div class="spec"><span>Durasi</span><strong>{{ booking.nights }} malam</strong></div>
-            <div class="spec"><span>Tamu</span><strong>{{ booking.guestName }} · {{ booking.guests }} orang</strong></div>
-            <div class="spec"><span>Email</span><strong>{{ booking.guestEmail }}</strong></div>
-            <div class="spec"><span>Telepon</span><strong>{{ booking.guestPhone }}</strong></div>
-            <div v-if="booking.notes" class="spec"><span>Catatan</span><strong>{{ booking.notes }}</strong></div>
+            <div class="spec"><span>Tamu</span><strong>{{ booking.guests }} orang</strong></div>
           </div>
 
           <div class="summary-box">

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, gt } from 'drizzle-orm'
 import { createError, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { bookings } from '../../../database/schema'
@@ -43,8 +43,32 @@ export default defineEventHandler(async (event) => {
     patch.paymentExpiresAt = paymentDeadline()
     patch.paidAt = null
   }
+  const now = new Date().toISOString()
   if (status === 'confirmed' && !booking.paidAt) {
-    patch.paidAt = new Date().toISOString()
+    patch.paidAt = now
+  }
+
+  if (status === 'confirmed') {
+    // Atomic transition guard: a booking can only be confirmed from a live
+    // pending_payment window. Expired/cancelled rows match nothing, so a
+    // stale admin request can never overwrite a terminal status.
+    const updated = await db
+      .update(bookings)
+      .set(patch)
+      .where(and(
+        eq(bookings.id, id),
+        eq(bookings.status, 'pending_payment'),
+        gt(bookings.paymentExpiresAt, now),
+      ))
+      .returning()
+      .get()
+    if (!updated) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Reservasi hanya bisa dikonfirmasi dari status menunggu pembayaran yang belum kedaluwarsa',
+      })
+    }
+    return updated
   }
 
   return db

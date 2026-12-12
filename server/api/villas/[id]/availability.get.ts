@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { createError, getQuery, getRouterParam } from 'h3'
 import { villas } from '../../../database/schema'
 import { findConflictingBooking } from '../../../utils/bookings'
+import { sanitizeConflictForPublic } from '../../../utils/sanitize'
 import { isValidISODate, nightsBetween } from '../../../utils/dates'
 
 export default defineEventHandler(async (event) => {
@@ -36,5 +37,5 @@ export default defineEventHandler(async (event) => {
   }
 
   const conflict = await findConflictingBooking(db, id, checkIn, checkOut)
-  return { available: !conflict, conflict }
+  return { available: !conflict, conflict: sanitizeConflictForPublic(conflict) }
 })
