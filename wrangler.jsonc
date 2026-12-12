@@ -8,7 +8,7 @@
   // The top-level block is the production environment (default for
   // `wrangler deploy`). Dev and staging are opt-in via `--env`.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "villa-booking",
+  "name": "villa-booking-with-ai",
   "main": ".output/server/index.mjs",
   "compatibility_date": "2025-07-15",
   "compatibility_flags": ["nodejs_compat"],
