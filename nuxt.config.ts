@@ -24,10 +24,15 @@ export default defineNuxtConfig({
     '/admin/**': { headers: { 'cache-control': 'no-store' } },
   },
   runtimeConfig: {
-    // Overridden by NUXT_ADMIN_EMAIL / NUXT_ADMIN_PASSWORD from .env or
-    // Cloudflare secrets. The auth utility falls back to built-in defaults.
+    // Required in every environment (no defaults): set them in .dev.vars
+    // locally and with `wrangler secret put` in production.
+    // NUXT_ADMIN_EMAIL / NUXT_ADMIN_PASSWORD_HASH: backoffice login. The hash is
+    // generated with `npm run hash:password -- '<password>'`, never the password.
+    // NUXT_SESSION_SECRET: HMAC key for the admin cookie, min 32 characters and
+    // separate from the password hash.
     adminEmail: '',
-    adminPassword: '',
+    adminPasswordHash: '',
+    sessionSecret: '',
     // Set NUXT_TELEGRAM_BOT_TOKEN and NUXT_TELEGRAM_CHAT_ID to enable notifications.
     telegramBotToken: '',
     telegramChatId: '',

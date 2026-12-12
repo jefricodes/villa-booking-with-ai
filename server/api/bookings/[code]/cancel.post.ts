@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings } from '../../../database/schema'
-import { expireStaleBookings } from '../../../utils/bookings'
+import { cancelBookingIfPending, expireStaleBookings } from '../../../utils/bookings'
+import { sanitizeBookingForPublic } from '../../../utils/sanitize'
 
 export default defineEventHandler(async (event) => {
   const code = (getRouterParam(event, 'code') ?? '').toUpperCase()
@@ -13,13 +14,15 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
   if (booking.status !== 'pending_payment') {
-    throw createError({ statusCode: 400, statusMessage: 'Hanya reservasi yang belum dibayar yang bisa dibatalkan sendiri' })
+    throw createError({ statusCode: 409, statusMessage: 'Hanya reservasi yang belum dibayar yang bisa dibatalkan sendiri' })
   }
 
-  return db
-    .update(bookings)
-    .set({ status: 'cancelled' })
-    .where(eq(bookings.id, booking.id))
-    .returning()
-    .get()
+  // Atomic guard: a concurrent payment can win between the SELECT above and
+  // this UPDATE; in that case nothing is cancelled.
+  const updated = await cancelBookingIfPending(db, booking.id)
+  if (!updated) {
+    throw createError({ statusCode: 409, statusMessage: 'Reservasi sudah berubah status dan tidak bisa dibatalkan' })
+  }
+
+  return sanitizeBookingForPublic(updated)
 })

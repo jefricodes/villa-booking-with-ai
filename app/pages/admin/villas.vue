@@ -1,5 +1,5 @@
 <script setup lang="ts">
-definePageMeta({ middleware: 'admin', layout: 'admin' })
+definePageMeta({ layout: 'admin' })
 
 interface AdminVillaImage {
   id: number

@@ -46,6 +46,16 @@ export const bookings = sqliteTable('bookings', {
   index('bookings_status_idx').on(t.status),
 ])
 
+/**
+ * Security state for the stateless admin session cookie. A single row (id = 1)
+ * records the moment all sessions issued before it became invalid, which is
+ * what makes "logout all devices" possible without storing every session.
+ */
+export const authState = sqliteTable('auth_state', {
+  id: integer('id').primaryKey(),
+  sessionsValidAfter: text('sessions_valid_after').notNull().default('1970-01-01T00:00:00.000Z'),
+})
+
 export type Villa = typeof villas.$inferSelect
 export type VillaImage = typeof villaImages.$inferSelect
 export type Booking = typeof bookings.$inferSelect

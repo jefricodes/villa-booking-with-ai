@@ -1,10 +1,12 @@
 import { and, eq } from 'drizzle-orm'
 import { createError, readBody } from 'h3'
 import { z } from 'zod'
-import { bookings, villas } from '../../database/schema'
-import { findConflictingBooking, generateBookingCode, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
+import { villas } from '../../database/schema'
+import type { Booking } from '../../database/schema'
+import { generateBookingCode, insertBookingIfAvailable, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
 import { formatDateID, formatIDR, isValidISODate, nightsBetween, todayISO } from '../../utils/dates'
 import { escapeTelegramHtml, notifyTelegram } from '../../utils/telegram'
+import { sanitizeBookingForPublic } from '../../utils/sanitize'
 import { parseInput } from '../../utils/validation'
 
 const bookingInput = z.object({
@@ -53,39 +55,27 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: `Villa ini maksimal ${villa.capacity} tamu` })
   }
 
-  const conflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut)
-  if (conflict) {
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'Tanggal yang dipilih sudah dibooking. Silakan pilih tanggal lain.',
-      data: { conflict },
-    })
-  }
-
   const totalPrice = nights * villa.pricePerNight
 
-  let booking: typeof bookings.$inferSelect | undefined
+  let booking: Booking | null = null
   for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
     try {
-      booking = await db
-        .insert(bookings)
-        .values({
-          code: generateBookingCode(),
-          villaId: villa.id,
-          guestName: data.guestName,
-          guestEmail: data.guestEmail,
-          guestPhone: data.guestPhone,
-          checkIn: data.checkIn,
-          checkOut: data.checkOut,
-          guests: data.guests,
-          nights,
-          totalPrice,
-          notes: data.notes || null,
-          status: 'pending_payment',
-          paymentExpiresAt: paymentDeadline(),
-        })
-        .returning()
-        .get()
+      // Availability check + INSERT are one atomic statement. A null result
+      // means another active stay already overlaps these dates.
+      booking = await insertBookingIfAvailable(db, {
+        code: generateBookingCode(),
+        villaId: villa.id,
+        guestName: data.guestName,
+        guestEmail: data.guestEmail,
+        guestPhone: data.guestPhone,
+        checkIn: data.checkIn,
+        checkOut: data.checkOut,
+        guests: data.guests,
+        nights,
+        totalPrice,
+        notes: data.notes || null,
+        paymentExpiresAt: paymentDeadline(),
+      })
       break
     }
     catch (error) {
@@ -96,19 +86,9 @@ export default defineEventHandler(async (event) => {
   }
 
   if (!booking) {
-    throw createError({ statusCode: 500, statusMessage: 'Gagal membuat kode reservasi. Silakan coba lagi.' })
-  }
-
-  // Re-check after inserting to close the race between two simultaneous
-  // requests that both saw the villa as free. If another booking slipped in,
-  // remove ours and ask the guest to pick another date.
-  const racedConflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut, booking.id)
-  if (racedConflict) {
-    await db.delete(bookings).where(eq(bookings.id, booking.id))
     throw createError({
       statusCode: 409,
-      statusMessage: 'Tanggal yang dipilih baru saja dibooking orang lain. Silakan pilih tanggal lain.',
-      data: { conflict: racedConflict },
+      statusMessage: 'Villa tidak tersedia pada tanggal yang dipilih. Silakan pilih tanggal lain.',
     })
   }
 
@@ -123,5 +103,5 @@ export default defineEventHandler(async (event) => {
     `Status: ${STATUS_LABELS[booking.status as keyof typeof STATUS_LABELS] ?? booking.status}`,
   ].join('\n'))
 
-  return { ...booking, villa }
+  return sanitizeBookingForPublic({ ...booking, villa })
 })

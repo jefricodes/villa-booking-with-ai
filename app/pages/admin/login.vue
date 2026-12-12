@@ -31,7 +31,7 @@ useHead({ title: 'Backoffice · Villa Senja' })
       <form @submit.prevent="login">
         <div class="field">
           <label for="email">Email</label>
-          <input id="email" v-model="email" class="input" type="email" required autofocus placeholder="admin@gmail.com">
+          <input id="email" v-model="email" class="input" type="email" required autofocus placeholder="admin@example.com">
         </div>
         <div class="field">
           <label for="password">Password</label>

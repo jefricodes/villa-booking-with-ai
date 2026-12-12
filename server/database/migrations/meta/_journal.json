@@ -22,6 +22,13 @@
       "when": 1796962559200,
       "tag": "0002_nebulous_revanche",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797068216817,
+      "tag": "0003_rapid_tombstone",
+      "breakpoints": true
     }
   ]
 }
