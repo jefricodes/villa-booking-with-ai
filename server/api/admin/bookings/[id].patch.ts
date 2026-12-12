@@ -3,7 +3,7 @@ import { createError, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { bookings } from '../../../database/schema'
 import { requireAdmin } from '../../../utils/auth'
-import { BOOKING_STATUSES, findConflictingBooking, paymentDeadline } from '../../../utils/bookings'
+import { BOOKING_STATUSES, bookingWriteFailure, findConflictingBooking, paymentDeadline } from '../../../utils/bookings'
 import { parseInput } from '../../../utils/validation'
 
 const updateInput = z.object({
@@ -26,6 +26,8 @@ export default defineEventHandler(async (event) => {
   }
 
   // Re-opening or confirming a booking must not collide with an existing stay.
+  // The pre-check produces a helpful message; the database trigger is what
+  // actually rejects the UPDATE if another admin confirms concurrently.
   if (status === 'confirmed' || status === 'pending_payment') {
     const conflict = await findConflictingBooking(db, booking.villaId, booking.checkIn, booking.checkOut, booking.id)
     if (conflict) {
@@ -47,10 +49,22 @@ export default defineEventHandler(async (event) => {
     patch.paidAt = new Date().toISOString()
   }
 
-  return db
-    .update(bookings)
-    .set(patch)
-    .where(eq(bookings.id, id))
-    .returning()
-    .get()
+  try {
+    return await db
+      .update(bookings)
+      .set(patch)
+      .where(eq(bookings.id, id))
+      .returning()
+      .get()
+  }
+  catch (error) {
+    const failure = bookingWriteFailure(error)
+    if (failure === 'overlap') {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Tanggal sudah dipakai reservasi lain. Muat ulang data lalu pilih tanggal/keputusan lain.',
+      })
+    }
+    throw error
+  }
 })

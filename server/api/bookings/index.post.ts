@@ -1,8 +1,8 @@
 import { and, eq } from 'drizzle-orm'
-import { createError, readBody } from 'h3'
+import { createError, readBody, setResponseStatus } from 'h3'
 import { z } from 'zod'
 import { bookings, villas } from '../../database/schema'
-import { findConflictingBooking, generateBookingCode, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
+import { findConflictingBooking, bookingWriteFailure, generateBookingCode, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
 import { formatDateID, formatIDR, isValidISODate, nightsBetween, todayISO } from '../../utils/dates'
 import { escapeTelegramHtml, notifyTelegram } from '../../utils/telegram'
 import { parseInput } from '../../utils/validation'
@@ -53,12 +53,18 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: `Villa ini maksimal ${villa.capacity} tamu` })
   }
 
+  // Cheap pre-check so the common case gets an immediate 409 with the dates.
+  // It is NOT the guard against double booking: the INSERT itself is protected
+  // by the database triggers (10002_booking_overlap_guard.sql), which evaluate
+  // the overlap as part of the same write. That is what makes two simultaneous
+  // requests safe.
   const conflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut)
   if (conflict) {
     throw createError({
       statusCode: 409,
       statusMessage: 'Tanggal yang dipilih sudah dibooking. Silakan pilih tanggal lain.',
-      data: { conflict },
+      // Never expose the other guest's booking code; dates are enough.
+      data: { conflict: { checkIn: conflict.checkIn, checkOut: conflict.checkOut } },
     })
   }
 
@@ -89,6 +95,22 @@ export default defineEventHandler(async (event) => {
       break
     }
     catch (error) {
+      const failure = bookingWriteFailure(error)
+
+      // The trigger rejected the write because someone else booked these dates
+      // between our pre-check and this INSERT. Nothing was stored.
+      if (failure === 'overlap') {
+        const winner = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut)
+        throw createError({
+          statusCode: 409,
+          statusMessage: 'Tanggal yang dipilih baru saja dibooking orang lain. Silakan pilih tanggal lain.',
+          data: winner ? { conflict: { checkIn: winner.checkIn, checkOut: winner.checkOut } } : undefined,
+        })
+      }
+      if (failure === 'invalid_range') {
+        throw createError({ statusCode: 400, statusMessage: 'Tanggal check-out harus setelah check-in' })
+      }
+
       // A random code collision is rare but should not surface as a 500.
       if (attempt < CODE_ATTEMPTS - 1 && isDuplicateCodeError(error)) continue
       throw error
@@ -97,19 +119,6 @@ export default defineEventHandler(async (event) => {
 
   if (!booking) {
     throw createError({ statusCode: 500, statusMessage: 'Gagal membuat kode reservasi. Silakan coba lagi.' })
-  }
-
-  // Re-check after inserting to close the race between two simultaneous
-  // requests that both saw the villa as free. If another booking slipped in,
-  // remove ours and ask the guest to pick another date.
-  const racedConflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut, booking.id)
-  if (racedConflict) {
-    await db.delete(bookings).where(eq(bookings.id, booking.id))
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'Tanggal yang dipilih baru saja dibooking orang lain. Silakan pilih tanggal lain.',
-      data: { conflict: racedConflict },
-    })
   }
 
   await notifyTelegram(event, [
@@ -123,5 +132,8 @@ export default defineEventHandler(async (event) => {
     `Status: ${STATUS_LABELS[booking.status as keyof typeof STATUS_LABELS] ?? booking.status}`,
   ].join('\n'))
 
-  return { ...booking, villa }
+  // The client only needs the code to continue to the payment page. Do not
+  // echo guest PII back in the response.
+  setResponseStatus(event, 201)
+  return { code: booking.code }
 })

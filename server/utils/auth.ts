@@ -1,92 +1,118 @@
 import type { H3Event } from 'h3'
-import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from 'h3'
+import { createError, getCookie, getHeader, getMethod, getRequestURL, setHeader } from 'h3'
+import { adminConfigProblems } from './admin-config'
+import { requireRole } from './authorize'
+import { AUTH_COOKIE, clearAuthCookie, setAuthCookie } from './cookie'
+import { safeEqual } from './crypto'
+import { verifyPassword } from './password'
+import { isSameOrigin } from './security'
+import { signAccessToken, verifyAccessToken } from './token'
 
-const COOKIE_NAME = 'villa_admin'
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-// Backoffice credentials. These are the single admin account used by the
-// production site. Keep them here (or override with NUXT_ADMIN_EMAIL /
-// NUXT_ADMIN_PASSWORD secrets) rather than relying on a session secret.
-const ADMIN_EMAIL = 'admin@gmail.com'
-const ADMIN_PASSWORD = 'admin123456'
-
-function toHex(buffer: ArrayBuffer): string {
-  return [...new Uint8Array(buffer)]
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('')
+export interface AdminConfig {
+  email: string
+  passwordHash: string
+  sessionSecret: string
 }
 
-/** Constant-time string comparison to avoid leaking secrets by timing. */
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  return diff === 0
-}
-
-async function sign(value: string): Promise<string> {
-  // Derive a deterministic signature from the admin credentials themselves,
-  // so no separate session secret is required.
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(`${ADMIN_EMAIL}:${ADMIN_PASSWORD}`),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value))
-  return toHex(signature)
-}
-
-export function getAdminCredentials(event: H3Event): { email: string, password: string } {
+/**
+ * Resolve admin credentials from environment variables only.
+ *
+ * There are no fallback credentials: if anything is missing, too short, or a
+ * previously leaked value, the backoffice fails closed with 503 instead of
+ * silently accepting a known password.
+ */
+export function getAdminConfig(event: H3Event): AdminConfig {
   const config = useRuntimeConfig(event)
-  const email = String(config.adminEmail ?? ADMIN_EMAIL)
-  const password = String(config.adminPassword ?? ADMIN_PASSWORD)
+  const email = String(config.adminEmail ?? '').trim()
+  const passwordHash = String(config.adminPasswordHash ?? '').trim()
+  const sessionSecret = String(config.sessionSecret ?? '')
 
-  if (!email || !password) {
+  const problems = adminConfigProblems({ email, passwordHash, sessionSecret })
+  if (problems.length) {
     throw createError({
       statusCode: 503,
-      statusMessage: 'Backoffice belum dikonfigurasi. Set NUXT_ADMIN_EMAIL dan NUXT_ADMIN_PASSWORD.',
+      statusMessage: `Backoffice dinonaktifkan: ${problems.join('; ')}.`,
     })
   }
 
-  return { email, password }
+  return { email, passwordHash, sessionSecret }
 }
 
-export function assertAdminPassword(event: H3Event, email: string, candidate: string): void {
-  const { email: expectedEmail, password } = getAdminCredentials(event)
-  if (!safeEqual(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase()) || !safeEqual(candidate, password)) {
+/**
+ * Reject cross-site mutations. Browsers always send Origin on cross-origin
+ * POST/PATCH/DELETE, so a mismatching header is a CSRF attempt.
+ */
+export function assertSameOrigin(event: H3Event): void {
+  if (!MUTATING_METHODS.has(getMethod(event).toUpperCase())) return
+
+  if (!isSameOrigin(
+    getRequestURL(event).toString(),
+    getHeader(event, 'origin'),
+    getHeader(event, 'referer'),
+  )) {
+    throw createError({ statusCode: 403, statusMessage: 'Permintaan lintas situs ditolak' })
+  }
+}
+
+/** Compare secrets through fixed-length digests so length is not leaked. */
+export async function assertAdminPassword(event: H3Event, email: string, candidate: string): Promise<void> {
+  const { email: expectedEmail, passwordHash } = getAdminConfig(event)
+  const emailOk = safeEqual(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase())
+  // PBKDF2 verification; a malformed stored hash simply fails.
+  const passwordOk = await verifyPassword(candidate, passwordHash)
+
+  // Evaluate both comparisons before deciding, without short-circuiting.
+  if (!(emailOk && passwordOk)) {
     throw createError({ statusCode: 401, statusMessage: 'Email atau password salah' })
   }
 }
 
 export async function createAdminSession(event: H3Event): Promise<void> {
-  const payload = String(Date.now() + SESSION_TTL_MS)
-  const token = `${payload}.${await sign(payload)}`
-  setCookie(event, COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: SESSION_TTL_MS / 1000,
-    secure: getRequestURL(event).protocol === 'https:',
-  })
+  // Single-admin backoffice: the env credential authenticates the one admin
+  // role. The JWT is signed with NUXT_SESSION_SECRET, never the password.
+  const token = await signAccessToken({ userId: 'admin', role: 'admin' })
+  setAuthCookie(event, token)
 }
 
 export function clearAdminSession(event: H3Event): void {
-  deleteCookie(event, COOKIE_NAME, { path: '/' })
+  clearAuthCookie(event)
+}
+
+/** Check the session cookie without throwing (used by page redirects). */
+export async function hasValidAdminSession(event: H3Event): Promise<boolean> {
+  const token = getCookie(event, AUTH_COOKIE)
+  if (!token) return false
+  return (await verifyAccessToken(token)) !== null
+}
+
+/** Drop a cookie that no longer verifies so browsers stop sending it. */
+export function clearInvalidAdminSession(event: H3Event): void {
+  if (getCookie(event, AUTH_COOKIE)) clearAdminSession(event)
 }
 
 export async function requireAdmin(event: H3Event): Promise<void> {
-  getAdminCredentials(event)
+  assertSameOrigin(event)
 
-  const token = getCookie(event, COOKIE_NAME)
-  const [payload, signature] = token?.split('.') ?? []
-  if (!payload || !signature || !Number.isFinite(Number(payload)) || Number(payload) < Date.now()) {
-    throw createError({ statusCode: 401, statusMessage: 'Silakan login sebagai admin' })
+  try {
+    await requireRole(event, ['admin'])
   }
+  catch (error) {
+    const forbidden = (error as { statusCode?: number }).statusCode === 403
+    // A rotated NUXT_SESSION_SECRET (or logout elsewhere) leaves browsers with a
+    // dead cookie; remove it instead of making them carry it for days.
+    clearInvalidAdminSession(event)
+    setHeader(event, 'WWW-Authenticate', 'Cookie realm="admin"')
 
-  const expected = await sign(payload)
-  if (!safeEqual(signature, expected)) {
-    throw createError({ statusCode: 401, statusMessage: 'Sesi admin tidak valid' })
+    if (forbidden) {
+      throw createError({ statusCode: 403, statusMessage: 'Akses ditolak: butuh role admin' })
+    }
+    throw createError({
+      statusCode: 401,
+      statusMessage: getCookie(event, AUTH_COOKIE)
+        ? 'Sesi admin tidak valid atau sudah kedaluwarsa'
+        : 'Silakan login sebagai admin',
+    })
   }
 }

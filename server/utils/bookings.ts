@@ -27,6 +27,43 @@ export function paymentDeadline(from = Date.now()): string {
 }
 
 /**
+ * Messages raised by the database triggers in
+ * `server/database/migrations/10002_booking_overlap_guard.sql`. D1 surfaces
+ * them as e.g. `D1_ERROR: booking_overlap: SQLITE_CONSTRAINT`.
+ *
+ * The triggers are the real guard: the availability check and the write are the
+ * same statement, so two simultaneous requests cannot both pass. The query
+ * helpers below only exist to produce friendly messages beforehand.
+ */
+export const BOOKING_OVERLAP_ERROR = 'booking_overlap'
+export const BOOKING_RANGE_ERROR = 'booking_invalid_range'
+
+export type BookingWriteFailure = 'overlap' | 'invalid_range' | null
+
+/**
+ * Drizzle wraps driver errors (`Failed query: insert ...`, with the real D1
+ * message on `error.cause`), so the whole chain has to be inspected.
+ */
+function errorChainText(error: unknown): string {
+  const parts: string[] = []
+  let current: unknown = error
+  for (let depth = 0; current && depth < 6; depth++) {
+    const value = current as { message?: unknown, cause?: unknown }
+    parts.push(String(value.message ?? current))
+    current = value.cause
+  }
+  return parts.join(' | ')
+}
+
+/** Classify an error thrown by a booking INSERT/UPDATE (trigger rejection). */
+export function bookingWriteFailure(error: unknown): BookingWriteFailure {
+  const message = errorChainText(error)
+  if (message.includes(BOOKING_RANGE_ERROR)) return 'invalid_range'
+  if (message.includes(BOOKING_OVERLAP_ERROR)) return 'overlap'
+  return null
+}
+
+/**
  * Mark unpaid bookings past their deadline as expired. Called lazily on
  * requests because D1 has no background scheduler.
  */

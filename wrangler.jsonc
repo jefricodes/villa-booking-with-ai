@@ -1,4 +1,12 @@
 {
+  // This file is the single source of truth for Cloudflare bindings.
+  //
+  // Environment isolation rule: every environment MUST point at its own D1
+  // database. Never copy a database_id between blocks — `npm run check:env`
+  // fails the build/deploy when two environments share a database.
+  //
+  // The top-level block is the production environment (default for
+  // `wrangler deploy`). Dev and staging are opt-in via `--env`.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "villa-booking",
   "main": ".output/server/index.mjs",
@@ -8,6 +16,17 @@
     "directory": ".output/public",
     "binding": "ASSETS"
   },
+
+  // production: https://<production hostname> (custom domain in Cloudflare)
+  // Worker: villa-booking · Database: villa-booking-ai
+  // vars are surfaced by GET /health so a deployment can be identified at a
+  // glance. They must match the Worker name and D1 binding below; check:env
+  // enforces that before every deploy.
+  "vars": {
+    "APP_ENV": "production",
+    "WORKER_NAME": "villa-booking",
+    "D1_DATABASE_NAME": "villa-booking-ai"
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -15,5 +34,59 @@
       "database_id": "e070be94-083e-4ac3-b573-88ed6ce44df9",
       "migrations_dir": "server/database/migrations"
     }
-  ]
+  ],
+
+  "env": {
+    // development: `npm run dev` and `npm run deploy:dev`
+    // Worker: villa-booking-dev · Database: villa-booking-dev
+    "dev": {
+      "name": "villa-booking-dev",
+      "main": ".output/server/index.mjs",
+      "compatibility_date": "2025-07-15",
+      "compatibility_flags": ["nodejs_compat"],
+      "assets": {
+        "directory": ".output/public",
+        "binding": "ASSETS"
+      },
+      "vars": {
+        "APP_ENV": "dev",
+        "WORKER_NAME": "villa-booking-dev",
+        "D1_DATABASE_NAME": "villa-booking-dev"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "villa-booking-dev",
+          "database_id": "4cceff4b-cf75-47af-ad8a-ca6a16ef814a",
+          "migrations_dir": "server/database/migrations"
+        }
+      ]
+    },
+
+    // staging: `npm run deploy:staging`
+    // Worker: villa-booking-preview · Database: villa-booking-preview
+    "staging": {
+      "name": "villa-booking-preview",
+      "main": ".output/server/index.mjs",
+      "compatibility_date": "2025-07-15",
+      "compatibility_flags": ["nodejs_compat"],
+      "assets": {
+        "directory": ".output/public",
+        "binding": "ASSETS"
+      },
+      "vars": {
+        "APP_ENV": "staging",
+        "WORKER_NAME": "villa-booking-preview",
+        "D1_DATABASE_NAME": "villa-booking-preview"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "villa-booking-preview",
+          "database_id": "973c34f0-a158-4607-ab44-b002771e04e3",
+          "migrations_dir": "server/database/migrations"
+        }
+      ]
+    }
+  }
 }

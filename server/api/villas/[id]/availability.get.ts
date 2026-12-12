@@ -36,5 +36,10 @@ export default defineEventHandler(async (event) => {
   }
 
   const conflict = await findConflictingBooking(db, id, checkIn, checkOut)
-  return { available: !conflict, conflict }
+  // Only report availability and the blocked dates. Returning the conflicting
+  // booking (which includes its code) would leak another guest's reference.
+  return {
+    available: !conflict,
+    conflict: conflict ? { checkIn: conflict.checkIn, checkOut: conflict.checkOut } : null,
+  }
 })

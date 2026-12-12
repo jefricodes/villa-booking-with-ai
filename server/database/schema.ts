@@ -46,6 +46,16 @@ export const bookings = sqliteTable('bookings', {
   index('bookings_status_idx').on(t.status),
 ])
 
+// Failed admin logins, keyed by a salted hash of the client IP (never the raw
+// IP). Used to throttle brute force without keeping any personal data.
+export const loginAttempts = sqliteTable('login_attempts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  ipHash: text('ip_hash').notNull(),
+  attemptedAt: integer('attempted_at').notNull(),
+}, (t) => [
+  index('login_attempts_ip_idx').on(t.ipHash, t.attemptedAt),
+])
+
 export type Villa = typeof villas.$inferSelect
 export type VillaImage = typeof villaImages.$inferSelect
 export type Booking = typeof bookings.$inferSelect
