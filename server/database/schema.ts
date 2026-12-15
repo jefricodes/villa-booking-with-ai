@@ -56,6 +56,16 @@ export const authState = sqliteTable('auth_state', {
   sessionsValidAfter: text('sessions_valid_after').notNull().default('1970-01-01T00:00:00.000Z'),
 })
 
+/**
+ * FIX(security): fixed-window counters for throttling login and booking
+ * creation. Stored in D1 so every Worker isolate shares the same window.
+ */
+export const rateLimits = sqliteTable('rate_limits', {
+  bucket: text('bucket').primaryKey(),
+  windowStart: integer('window_start').notNull(),
+  count: integer('count').notNull().default(0),
+})
+
 export type Villa = typeof villas.$inferSelect
 export type VillaImage = typeof villaImages.$inferSelect
 export type Booking = typeof bookings.$inferSelect

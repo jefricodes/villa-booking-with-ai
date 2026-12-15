@@ -20,7 +20,7 @@ const TEST_SECRET = 'test-session-secret-with-more-than-32-chars'
 const OTHER_SECRET = 'a-completely-different-secret-also-32-chars'
 const TEST_PASSWORD = 'test-password'
 // Tests use the minimum accepted work factor to stay fast; production hashes
-// use 210.000 iterations from scripts/hash-password.mjs.
+// use 100.000 iterations (the Cloudflare Workers Web Crypto maximum).
 const TEST_ITERATIONS = 10_000
 const TEST_SALT_HEX = '00112233445566778899aabbccddeeff'
 
@@ -121,6 +121,7 @@ beforeAll(async () => {
   const publicBooking = (await import('../server/api/bookings/[code].get')).default
   const payBooking = (await import('../server/api/bookings/[code]/pay.post')).default
   const cancelBooking = (await import('../server/api/bookings/[code]/cancel.post')).default
+  const availability = (await import('../server/api/villas/[id]/availability.get')).default
 
   const router = createRouter()
   router.post('/api/admin/login', login)
@@ -132,6 +133,7 @@ beforeAll(async () => {
   router.get('/api/bookings/:code', publicBooking)
   router.post('/api/bookings/:code/pay', payBooking)
   router.post('/api/bookings/:code/cancel', cancelBooking)
+  router.get('/api/villas/:id/availability', availability)
 
   const app = createApp()
   app.use(middleware)
@@ -235,6 +237,18 @@ describe('admin login', () => {
     expect(await auth.verifyAdminPassword(TEST_PASSWORD, 'plaintext-password')).toBe(false)
     expect(await auth.verifyAdminPassword(TEST_PASSWORD, 'pbkdf2-sha256$1$aa$bb')).toBe(false)
   })
+
+  it('accepts the 100.000 iteration cap and rejects anything above it', async () => {
+    const atCap = hashPassword(TEST_PASSWORD, 100_000)
+    expect(await auth.verifyAdminPassword(TEST_PASSWORD, atCap)).toBe(true)
+
+    // Workers Web Crypto throws above 100.000; the verifier must fail closed
+    // instead of calling deriveBits with an unsupported count.
+    for (const iterations of [100_001, 210_000]) {
+      const overCap = `pbkdf2-sha256$${iterations}$${TEST_SALT_HEX}$${'0'.repeat(64)}`
+      expect(await auth.verifyAdminPassword(TEST_PASSWORD, overCap)).toBe(false)
+    }
+  })
 })
 
 describe('public booking sanitization', () => {
@@ -289,6 +303,22 @@ describe('public booking sanitization', () => {
       expect(JSON.stringify(body)).not.toContain('08123456789')
       expect(JSON.stringify(body)).not.toContain('catatan internal tamu')
     }
+  })
+
+  it('never exposes the conflicting booking code on the public availability endpoint', async () => {
+    await seedBooking({
+      code: 'SECRET-CONFLICT',
+      checkIn: '2027-03-10',
+      checkOut: '2027-03-12',
+    })
+
+    const response = await request('/api/villas/1/availability?checkIn=2027-03-11&checkOut=2027-03-13')
+    const body = await response.json() as Record<string, any>
+
+    expect(response.status).toBe(200)
+    expect(body.available).toBe(false)
+    expect(body.conflict).toEqual({ checkIn: '2027-03-10', checkOut: '2027-03-12' })
+    expect(JSON.stringify(body)).not.toContain('SECRET-CONFLICT')
   })
 
   it('keeps full guest data on the admin endpoint', async () => {

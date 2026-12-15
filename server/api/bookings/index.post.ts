@@ -5,7 +5,8 @@ import { villas } from '../../database/schema'
 import type { Booking } from '../../database/schema'
 import { generateBookingCode, insertBookingIfAvailable, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
 import { formatDateID, formatIDR, isValidISODate, nightsBetween, todayISO } from '../../utils/dates'
-import { escapeTelegramHtml, notifyTelegram } from '../../utils/telegram'
+import { escapeTelegramHtml, notifyTelegramInBackground } from '../../utils/telegram'
+import { enforceRateLimit } from '../../utils/rate-limit'
 import { sanitizeBookingForPublic } from '../../utils/sanitize'
 import { parseInput } from '../../utils/validation'
 
@@ -42,6 +43,11 @@ export default defineEventHandler(async (event) => {
   }
 
   const db = useDB(event)
+
+  // FIX(security): throttle public booking creation per client IP so an
+  // attacker cannot mass-hold every date with 15-minute pending bookings.
+  await enforceRateLimit(event, db, 'booking-create', 15, 10 * 60 * 1000)
+
   const villa = await db
     .select()
     .from(villas)
@@ -92,7 +98,9 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  await notifyTelegram(event, [
+  // FIX(perf): send the Telegram notice after the response instead of making
+  // the guest wait for a slow Telegram API.
+  notifyTelegramInBackground(event, [
     '🏝️ <b>Reservasi baru masuk</b>',
     `Kode: <code>${escapeTelegramHtml(booking.code)}</code>`,
     `Villa: ${escapeTelegramHtml(villa.name)}`,

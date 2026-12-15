@@ -1,0 +1,88 @@
+import type { H3Event } from 'h3'
+import { createError, getHeader, getRequestIP } from 'h3'
+import { sql } from 'drizzle-orm'
+import type { AppDB } from './db'
+
+export interface RateLimitResult {
+  allowed: boolean
+  remaining: number
+  retryAfterSeconds: number
+}
+
+/**
+ * FIX(security): best-effort client identity for throttling. Cloudflare puts
+ * the real client IP in `cf-connecting-ip`; fall back to h3's IP detection.
+ */
+export function clientFingerprint(event: H3Event): string {
+  return getHeader(event, 'cf-connecting-ip')
+    || getRequestIP(event, { xForwardedFor: true })
+    || 'unknown'
+}
+
+/**
+ * FIX(security): fixed-window counter stored in D1 so it is shared between
+ * Worker isolates. The upsert + RETURNING is a single atomic statement.
+ */
+export async function consumeRateLimit(
+  db: AppDB,
+  bucket: string,
+  limit: number,
+  windowMs: number,
+  now = Date.now(),
+): Promise<RateLimitResult> {
+  const windowStart = Math.floor(now / windowMs) * windowMs
+  const row = await db.get<{ count: number, window_start: number }>(sql`
+    INSERT INTO rate_limits (bucket, window_start, count)
+    VALUES (${bucket}, ${windowStart}, 1)
+    ON CONFLICT(bucket) DO UPDATE SET
+      count = CASE
+        WHEN rate_limits.window_start < ${windowStart} THEN 1
+        ELSE rate_limits.count + 1
+      END,
+      window_start = CASE
+        WHEN rate_limits.window_start < ${windowStart} THEN ${windowStart}
+        ELSE rate_limits.window_start
+      END
+    RETURNING count, window_start
+  `)
+  const count = Number(row?.count ?? 1)
+  const rowWindowStart = Number(row?.window_start ?? windowStart)
+  return {
+    allowed: count <= limit,
+    remaining: Math.max(0, limit - count),
+    retryAfterSeconds: Math.max(1, Math.ceil((rowWindowStart + windowMs - now) / 1000)),
+  }
+}
+
+/**
+ * FIX(security): throw a 429 when the caller exceeds the window. Fails open if
+ * the limiter table is missing (migrations not applied yet) so throttling
+ * infrastructure can never break login or bookings.
+ */
+export async function enforceRateLimit(
+  event: H3Event,
+  db: AppDB,
+  bucket: string,
+  limit: number,
+  windowMs: number,
+): Promise<void> {
+  try {
+    const result = await consumeRateLimit(
+      db,
+      `${bucket}:${clientFingerprint(event)}`,
+      limit,
+      windowMs,
+    )
+    if (!result.allowed) {
+      throw createError({
+        statusCode: 429,
+        statusMessage: 'Terlalu banyak permintaan. Coba lagi sebentar lagi.',
+        data: { retryAfter: result.retryAfterSeconds },
+      })
+    }
+  }
+  catch (error: any) {
+    if (error?.statusCode === 429) throw error
+    console.error('Rate limiter unavailable', error)
+  }
+}

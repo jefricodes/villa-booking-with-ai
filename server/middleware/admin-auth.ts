@@ -1,4 +1,4 @@
-import { getMethod, getRequestURL } from 'h3'
+import { getRequestURL } from 'h3'
 import { requireAdmin } from '../utils/auth'
 
 /**
@@ -9,7 +9,7 @@ import { requireAdmin } from '../utils/auth'
 const PUBLIC_ADMIN_PATHS = new Set(['/api/admin/login', '/api/admin/logout'])
 
 export default defineEventHandler(async (event) => {
-  if (getMethod(event) === 'OPTIONS') return
+  if (event.method === 'OPTIONS') return
   const path = getRequestURL(event).pathname.replace(/\/+$/, '') || '/'
   if (path !== '/api/admin' && !path.startsWith('/api/admin/')) return
   if (PUBLIC_ADMIN_PATHS.has(path)) return
