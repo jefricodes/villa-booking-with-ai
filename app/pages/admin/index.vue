@@ -58,7 +58,10 @@ function overlapNights(checkIn: string, checkOut: string): number {
 const occupancy = computed(() => {
   const active = (bookings.value ?? []).filter(booking => booking.status !== 'cancelled' && booking.status !== 'expired')
   const nights = active.reduce((sum, booking) => sum + overlapNights(booking.checkIn, booking.checkOut), 0)
-  const capacity = (villas.value?.length || 5) * 30
+  // FIX: only villas that are actually bookable count towards capacity; a
+  // hidden villa in the admin list used to inflate the denominator.
+  const bookableVillas = (villas.value ?? []).filter(villa => villa.active).length
+  const capacity = (bookableVillas || 5) * 30
   return { nights, capacity, percent: Math.min(100, Math.round((nights / capacity) * 100)) }
 })
 
@@ -118,7 +121,8 @@ useHead({ title: 'Dashboard · Villa Senja' })
       <section class="panel">
         <div class="panel-head">
           <h2>Pendapatan</h2>
-          <span class="panel-note">6 bulan terakhir</span>
+          <!-- FIX: totals are grouped by check-in month, not payment month. -->
+          <span class="panel-note">per bulan menginap · 6 bulan terakhir</span>
         </div>
         <div class="bar-chart">
           <div v-for="month in months" :key="month.key" class="bar-col">

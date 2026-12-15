@@ -20,6 +20,17 @@ async function login() {
 }
 
 useHead({ title: 'Backoffice · Villa Senja' })
+
+// FIX: skip the login form when a valid session already exists.
+onMounted(async () => {
+  try {
+    await $fetch('/api/admin/me')
+    await navigateTo('/admin')
+  }
+  catch {
+    // Not signed in: stay on the form.
+  }
+})
 </script>
 
 <template>

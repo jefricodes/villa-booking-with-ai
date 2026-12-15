@@ -35,25 +35,35 @@ const busyImage = ref<number | null>(null)
 const addingId = ref<number | null>(null)
 const actionError = ref('')
 
-// Combine each villa with its editable draft state. Indexed access is
-// undefined-checked by the project's strict TS config, so normalise it once
-// here instead of using non-null assertions in the template.
-const rows = computed(() => (villas.value ?? []).map((villa) => {
-  let draft = drafts[villa.id]
-  if (!draft) {
-    draft = {
-      pricePerNight: villa.pricePerNight,
-      capacity: villa.capacity,
-      active: villa.active,
+// FIX(reactivity): seed draft state in a watcher instead of writing to
+// reactive state inside a computed. Mutating during a computed can trigger
+// extra renders and Vue warnings.
+function seedDrafts(list: AdminVilla[]) {
+  for (const villa of list) {
+    if (!drafts[villa.id]) {
+      drafts[villa.id] = {
+        pricePerNight: villa.pricePerNight,
+        capacity: villa.capacity,
+        active: villa.active,
+      }
     }
-    drafts[villa.id] = draft
+    if (!newImages[villa.id]) {
+      newImages[villa.id] = { url: '', alt: '' }
+    }
   }
-  let imageDraft = newImages[villa.id]
-  if (!imageDraft) {
-    imageDraft = { url: '', alt: '' }
-    newImages[villa.id] = imageDraft
-  }
-  return { villa, draft, imageDraft }
+}
+
+watch(villas, (list) => { if (list) seedDrafts(list) }, { immediate: true })
+
+// Combine each villa with its editable draft state. Indexed access is
+// undefined-checked by the project's strict TS config, so skip incomplete rows
+// instead of using non-null assertions in the template.
+type VillaRow = { villa: AdminVilla, draft: Draft, imageDraft: { url: string, alt: string } }
+const rows = computed<VillaRow[]>(() => (villas.value ?? []).flatMap((villa) => {
+  const draft = drafts[villa.id]
+  const imageDraft = newImages[villa.id]
+  if (!draft || !imageDraft) return []
+  return [{ villa, draft, imageDraft }]
 }))
 
 function errorMessage(err: any): string {
@@ -177,7 +187,7 @@ useHead({ title: 'Backoffice · Villa' })
       <div class="admin-villa-settings">
         <div class="field">
           <label>Harga / malam</label>
-          <input v-model.number="row.draft.pricePerNight" class="input" type="number" min="0" step="50000">
+          <input v-model.number="row.draft.pricePerNight" class="input" type="number" min="1" step="50000">
         </div>
         <div class="field">
           <label>Kapasitas</label>
