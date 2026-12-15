@@ -123,7 +123,10 @@ async function pay() {
   }
   catch (err: any) {
     actionError.value = errorMessage(err)
-    if (err?.statusCode === 410 || err?.data?.statusCode === 410) {
+    // FIX: the API signals a closed payment window with 409, not 410, so the
+    // old check never refreshed the page.
+    const status = err?.statusCode ?? err?.status ?? err?.data?.statusCode
+    if (status === 409) {
       await refresh()
     }
   }

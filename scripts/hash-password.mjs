@@ -10,11 +10,12 @@ import { pbkdf2Sync, randomBytes } from 'node:crypto'
  *   pbkdf2-sha256$<iterations>$<saltHex>$<hashHex>
  *
  * Set PBKDF2_ITERATIONS to override the default. The verifier accepts
- * 10.000 - 1.000.000 iterations, so old hashes keep working after a change.
+ * 10.000 - 100.000 iterations: 100.000 is the maximum supported by
+ * Cloudflare Workers' Web Crypto implementation.
  */
-const DEFAULT_ITERATIONS = 210_000
+const DEFAULT_ITERATIONS = 100_000
 const MIN_ITERATIONS = 10_000
-const MAX_ITERATIONS = 1_000_000
+const MAX_ITERATIONS = 100_000
 const SALT_BYTES = 16
 const KEY_BYTES = 32
 

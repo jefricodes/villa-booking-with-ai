@@ -61,10 +61,19 @@ export function sanitizeBookingForPublic(booking: SanitizableBooking): PublicBoo
   return result
 }
 
-/** Overlap conflicts only need to tell the guest which dates are taken. */
+export interface PublicConflict {
+  checkIn: string
+  checkOut: string
+}
+
+/**
+ * FIX(security): only expose the blocked dates. The internal booking code must
+ * never reach a public endpoint: /api/bookings/:code would then reveal the
+ * other guest's reservation to anyone who probes availability.
+ */
 export function sanitizeConflictForPublic(
-  conflict: { code: string, checkIn: string, checkOut: string } | null | undefined,
-): { code: string, checkIn: string, checkOut: string } | null {
+  conflict: { checkIn: string, checkOut: string } | null | undefined,
+): PublicConflict | null {
   if (!conflict) return null
-  return { code: conflict.code, checkIn: conflict.checkIn, checkOut: conflict.checkOut }
+  return { checkIn: conflict.checkIn, checkOut: conflict.checkOut }
 }

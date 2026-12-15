@@ -47,3 +47,19 @@ export async function notifyTelegram(event: H3Event, text: string): Promise<bool
     return false
   }
 }
+
+/**
+ * FIX(perf): notifications must not delay the booking/payment response, and a
+ * slow Telegram API must never keep a guest waiting. `event.waitUntil` (Nitro)
+ * keeps the promise alive after the response; the fallback covers plain h3
+ * (tests) where it does not exist.
+ */
+export function notifyTelegramInBackground(event: H3Event, text: string): void {
+  const task = notifyTelegram(event, text)
+  const waitUntil = (event as H3Event & { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil
+  if (typeof waitUntil === 'function') {
+    waitUntil.call(event, task)
+    return
+  }
+  void task
+}

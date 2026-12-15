@@ -120,7 +120,7 @@ useHead({ title: 'Backoffice · Reservasi' })
             <td>
               <div class="table-actions">
                 <button
-                  v-if="booking.status !== 'confirmed' && booking.status !== 'cancelled'"
+                  v-if="booking.status === 'pending_payment'"
                   class="btn btn-sm"
                   :disabled="busyId === booking.id"
                   @click="updateStatus(booking.id, 'confirmed')"

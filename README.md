@@ -38,7 +38,7 @@ Buat secret dengan `openssl rand -hex 32`, dan buat hash password dengan:
 
 ```bash
 npm run hash:password -- 'password-yang-kuat'
-# -> pbkdf2-sha256$210000$<salt>$<hash>
+# -> pbkdf2-sha256$100000$<salt>$<hash>
 ```
 
 Salin hasilnya ke `NUXT_ADMIN_PASSWORD_HASH` (jangan simpan password asli).

@@ -34,8 +34,10 @@ const form = reactive({
   notes: '',
 })
 
-const today = todayISO()
-const minCheckOut = computed(() => form.checkIn ? addDaysISO(form.checkIn, 1) : addDaysISO(today, 1))
+// FIX: keep the minimum date fresh if the page stays open past midnight.
+const today = ref(todayISO())
+onMounted(() => { today.value = todayISO() })
+const minCheckOut = computed(() => form.checkIn ? addDaysISO(form.checkIn, 1) : addDaysISO(today.value, 1))
 const nights = computed(() => form.checkIn && form.checkOut ? nightsBetween(form.checkIn, form.checkOut) : 0)
 const estimate = computed(() => nights.value > 0 && villa.value ? nights.value * villa.value.pricePerNight : 0)
 

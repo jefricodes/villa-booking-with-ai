@@ -32,16 +32,24 @@ export function paymentDeadline(from = Date.now()): string {
  * requests because D1 has no background scheduler.
  */
 export async function expireStaleBookings(db: AppDB): Promise<void> {
-  await db
-    .update(bookings)
-    .set({ status: 'expired' })
-    .where(and(
-      eq(bookings.status, 'pending_payment'),
-      or(
-        isNull(bookings.paymentExpiresAt),
-        lte(bookings.paymentExpiresAt, new Date().toISOString()),
-      )!,
-    ))
+  const staleCondition = and(
+    eq(bookings.status, 'pending_payment'),
+    or(
+      isNull(bookings.paymentExpiresAt),
+      lte(bookings.paymentExpiresAt, new Date().toISOString()),
+    )!,
+  )
+  // FIX(perf): public reads call this on every request. Probe first so the
+  // common case (nothing stale) does not issue a write against D1.
+  const stale = await db
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(staleCondition)
+    .limit(1)
+    .get()
+  if (!stale) return
+
+  await db.update(bookings).set({ status: 'expired' }).where(staleCondition)
 }
 
 /**

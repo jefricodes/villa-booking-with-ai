@@ -14,10 +14,17 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000
 const TOKEN_VERSION = 'v2'
 const MIN_SECRET_LENGTH = 32
 
-/** Password hashes are PBKDF2-HMAC-SHA256: `pbkdf2-sha256$iterations$saltHex$hashHex`. */
+/**
+ * Password hashes are PBKDF2-HMAC-SHA256:
+ * `pbkdf2-sha256$iterations$saltHex$hashHex`.
+ *
+ * Cloudflare Workers Web Crypto rejects PBKDF2 iteration counts above
+ * 100.000 (`NotSupportedError`), so the verifier caps at that value and fails
+ * closed for older/stronger hashes instead of throwing at login time.
+ */
 const PASSWORD_HASH_ALGORITHM = 'pbkdf2-sha256'
 const PASSWORD_HASH_MIN_ITERATIONS = 10_000
-const PASSWORD_HASH_MAX_ITERATIONS = 1_000_000
+const PASSWORD_HASH_MAX_ITERATIONS = 100_000
 const PASSWORD_HASH_KEY_BITS = 256
 
 /**

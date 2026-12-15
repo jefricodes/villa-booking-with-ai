@@ -71,10 +71,20 @@ export default defineEventHandler(async (event) => {
     return updated
   }
 
-  return db
+  // FIX(race): guard the transition on the status we read above. A request that
+  // lost a race (guest paid/cancelled, another admin acted) matches nothing and
+  // gets a 409 instead of silently overwriting the newer state.
+  const updated = await db
     .update(bookings)
     .set(patch)
-    .where(eq(bookings.id, id))
+    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status)))
     .returning()
     .get()
+  if (!updated) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Reservasi sudah berubah status. Muat ulang lalu coba lagi.',
+    })
+  }
+  return updated
 })
