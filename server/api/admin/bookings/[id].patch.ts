@@ -3,8 +3,9 @@ import { createError, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { bookings } from '../../../database/schema'
 import { requireAdmin } from '../../../utils/auth'
-import { BOOKING_STATUSES, findConflictingBooking, paymentDeadline } from '../../../utils/bookings'
+import { findConflictingBooking, transitionBooking } from '../../../utils/bookings'
 import { parseInput } from '../../../utils/validation'
+import { BOOKING_STATUSES } from '../../../../shared/utils/booking'
 
 const updateInput = z.object({
   status: z.enum(BOOKING_STATUSES),
@@ -25,32 +26,23 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
 
-  // Re-opening or confirming a booking must not collide with an existing stay.
-  if (status === 'confirmed' || status === 'pending_payment') {
+  // Atomic transition: checks the previous status and stay availability in
+  // the same statement as the update so concurrent bookings cannot slip in.
+  const result = await transitionBooking(db, booking, status)
+  if (result === 'conflict') {
     const conflict = await findConflictingBooking(db, booking.villaId, booking.checkIn, booking.checkOut, booking.id)
-    if (conflict) {
-      throw createError({
-        statusCode: 409,
-        statusMessage: `Tanggal sudah dipakai reservasi ${conflict.code}`,
-      })
-    }
+    throw createError({
+      statusCode: 409,
+      statusMessage: `Tanggal sudah dipakai reservasi ${conflict?.code ?? 'lain'}`,
+    })
+  }
+  if (result === 'changed') {
+    throw createError({ statusCode: 409, statusMessage: 'Reservasi sudah berubah. Muat ulang halaman.' })
   }
 
-  const patch: { status: typeof status, paymentExpiresAt?: string | null, paidAt?: string | null } = { status }
-  if (status === 'pending_payment') {
-    // Re-opening gives the guest a fresh 15-minute payment window and clears
-    // an earlier payment timestamp so the timeline stays truthful.
-    patch.paymentExpiresAt = paymentDeadline()
-    patch.paidAt = null
+  const updated = await db.select().from(bookings).where(eq(bookings.id, id)).get()
+  if (!updated) {
+    throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
-  if (status === 'confirmed' && !booking.paidAt) {
-    patch.paidAt = new Date().toISOString()
-  }
-
-  return db
-    .update(bookings)
-    .set(patch)
-    .where(eq(bookings.id, id))
-    .returning()
-    .get()
+  return updated
 })

@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { createError, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { villaImages, villas } from '../../../../../database/schema'
@@ -28,22 +28,18 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Villa tidak ditemukan' })
   }
 
-  const last = await db
-    .select({ sortOrder: villaImages.sortOrder })
-    .from(villaImages)
-    .where(eq(villaImages.villaId, villaId))
-    .orderBy(desc(villaImages.sortOrder))
-    .limit(1)
-    .get()
+  // Atomic append: compute the next sort order inside the same INSERT so two
+  // concurrent admin requests cannot reuse the same position.
+  const inserted = await db.get<{ id: number }>(sql`
+    INSERT INTO villa_images (villa_id, url, alt, sort_order)
+    SELECT ${villaId}, ${data.url}, ${data.alt ?? ''}, COALESCE(MAX(sort_order), -1) + 1
+    FROM villa_images
+    WHERE villa_id = ${villaId}
+    RETURNING id
+  `)
+  if (!inserted) {
+    throw createError({ statusCode: 500, statusMessage: 'Gagal menambahkan foto' })
+  }
 
-  return db
-    .insert(villaImages)
-    .values({
-      villaId,
-      url: data.url,
-      alt: data.alt ?? '',
-      sortOrder: (last?.sortOrder ?? -1) + 1,
-    })
-    .returning()
-    .get()
+  return db.select().from(villaImages).where(eq(villaImages.id, inserted.id)).get()
 })

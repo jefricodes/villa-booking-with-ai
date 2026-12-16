@@ -25,15 +25,17 @@ Buat `.env` (opsional, untuk dev) atau set secret di Cloudflare:
 
 | Variable | Default (dev) | Fungsi |
 | --- | --- | --- |
-| `NUXT_ADMIN_PASSWORD` | `admin123` | Password backoffice |
-| `NUXT_SESSION_SECRET` | secret dev | Penanda tangan cookie admin |
+| `NUXT_ADMIN_EMAIL` | `admin@gmail.com` | Email login backoffice |
+| `NUXT_ADMIN_PASSWORD` | `admin123456` | Password backoffice |
+| `NUXT_SESSION_SECRET` | `dev-only-session-secret-change-me` | Kunci HMAC cookie admin (min. 32 karakter di production) |
 | `NUXT_TELEGRAM_BOT_TOKEN` | kosong | Token bot Telegram |
 | `NUXT_TELEGRAM_CHAT_ID` | kosong | Chat/grup tujuan notifikasi |
 
-Nilai default hanya untuk development. Di build production, backoffice
-menolak login (HTTP 503) sampai `NUXT_ADMIN_PASSWORD` dan
-`NUXT_SESSION_SECRET` diisi dengan nilai kuat, jadi deployment tidak akan
-pernah memakai password demo secara tidak sengaja.
+Nilai default hanya berlaku saat development (`import.meta.dev`). Di build
+production, backoffice menolak semua akses (HTTP 503) selama
+`NUXT_ADMIN_EMAIL`, `NUXT_ADMIN_PASSWORD`, atau `NUXT_SESSION_SECRET` kosong,
+masih memakai nilai default development, atau secret kurang dari 32 karakter.
+Rotasi `NUXT_SESSION_SECRET` membatalkan semua sesi admin yang aktif.
 
 Tanpa token/chat id, notifikasi Telegram dilewati tanpa error.
 
@@ -46,8 +48,9 @@ Tanpa token/chat id, notifikasi Telegram dilewati tanpa error.
 
 ## Backoffice
 
-Buka `/admin`, login dengan password admin (dev default `admin123`, production
-memakai `NUXT_ADMIN_PASSWORD`).
+Buka `/admin`, login dengan email dan password admin (dev default
+`admin@gmail.com` / `admin123456`, production memakai `NUXT_ADMIN_EMAIL` dan
+`NUXT_ADMIN_PASSWORD`).
 `/admin` adalah dashboard ringkasan (pendapatan, keterisian 30 hari, tamu
 berikutnya), `/admin/bookings` untuk mengelola reservasi, dan `/admin/villas`
 untuk harga/kapasitas/status tampil villa serta galeri foto: menambah URL foto,
@@ -71,9 +74,11 @@ npm test          # sekali jalan
 npm run test:watch
 ```
 
-Test difokuskan ke aturan penting: bentrok tanggal (double booking),
-kedaluwarsa pembayaran 15 menit, dan format tanggal/timezone. Test D1 memakai
-database lokal terisolasi, jadi data development tidak tersentuh.
+Test difokuskan ke aturan penting: bentrok tanggal (double booking) termasuk
+insert/transition atomik dan rate limit, kedaluwarsa pembayaran 15 menit,
+format tanggal/timezone, keamanan sesi admin, dan penyamaran data tamu di
+respons publik. Test D1 memakai database lokal terisolasi, jadi data
+development tidak tersentuh.
 
 ## Deploy (Cloudflare)
 
@@ -82,6 +87,7 @@ traffic):
 
 ```bash
 # 1. Secret produksi (wajib untuk backoffice)
+npx wrangler secret put NUXT_ADMIN_EMAIL
 npx wrangler secret put NUXT_ADMIN_PASSWORD
 npx wrangler secret put NUXT_SESSION_SECRET
 
@@ -96,9 +102,8 @@ npm run db:migrate:remote
 npm run deploy
 ```
 
-`NUXT_SESSION_SECRET` sebaiknya string acak panjang, misalnya hasil
-`openssl rand -hex 32`. Jangan memakai `admin123` atau
-`dev-only-secret-change-me` di production.
+`NUXT_SESSION_SECRET` minimal 32 karakter, misalnya hasil `openssl rand -hex 32`.
+Jangan memakai `admin123456` atau `dev-only-session-secret-change-me` di production.
 
 Kalau `wrangler d1 list` belum menunjukkan database `villa-booking-ai`, buat
 dulu dengan `npx wrangler d1 create villa-booking-ai` lalu samakan

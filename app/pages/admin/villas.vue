@@ -1,23 +1,7 @@
 <script setup lang="ts">
+import type { AdminVilla } from '#shared/types/api'
+
 definePageMeta({ middleware: 'admin', layout: 'admin' })
-
-interface AdminVillaImage {
-  id: number
-  url: string
-  alt: string
-  sortOrder: number
-}
-
-interface AdminVilla {
-  id: number
-  slug: string
-  name: string
-  bedrooms: number
-  pricePerNight: number
-  capacity: number
-  active: boolean
-  images: AdminVillaImage[]
-}
 
 interface Draft {
   pricePerNight: number
@@ -34,6 +18,19 @@ const savedId = ref<number | null>(null)
 const busyImage = ref<number | null>(null)
 const addingId = ref<number | null>(null)
 const actionError = ref('')
+const serverState = new Map<number, Draft>()
+
+function toDraft(villa: Pick<AdminVilla, 'pricePerNight' | 'capacity' | 'active'>): Draft {
+  return {
+    pricePerNight: villa.pricePerNight,
+    capacity: villa.capacity,
+    active: villa.active,
+  }
+}
+
+function sameDraft(a: Draft, b: Draft): boolean {
+  return a.pricePerNight === b.pricePerNight && a.capacity === b.capacity && a.active === b.active
+}
 
 // Combine each villa with its editable draft state. Indexed access is
 // undefined-checked by the project's strict TS config, so normalise it once
@@ -41,12 +38,9 @@ const actionError = ref('')
 const rows = computed(() => (villas.value ?? []).map((villa) => {
   let draft = drafts[villa.id]
   if (!draft) {
-    draft = {
-      pricePerNight: villa.pricePerNight,
-      capacity: villa.capacity,
-      active: villa.active,
-    }
+    draft = toDraft(villa)
     drafts[villa.id] = draft
+    serverState.set(villa.id, { ...draft })
   }
   let imageDraft = newImages[villa.id]
   if (!imageDraft) {
@@ -56,23 +50,34 @@ const rows = computed(() => (villas.value ?? []).map((villa) => {
   return { villa, draft, imageDraft }
 }))
 
-function errorMessage(err: any): string {
-  const issue = err?.data?.data?.issues?.[0]
-  return issue?.message || err?.data?.statusMessage || 'Gagal menyimpan perubahan.'
-}
+// Refresh server values only for cards without unsaved local edits.
+watch(villas, (list) => {
+  for (const villa of list ?? []) {
+    const nextServer = toDraft(villa)
+    const previousServer = serverState.get(villa.id)
+    const draft = drafts[villa.id]
+    if (!draft || !previousServer || sameDraft(draft, previousServer)) {
+      drafts[villa.id] = { ...nextServer }
+    }
+    serverState.set(villa.id, nextServer)
+  }
+})
 
 async function saveSettings(id: number) {
   actionError.value = ''
   savedId.value = null
   savingId.value = id
   try {
-    await $fetch(`/api/admin/villas/${id}`, { method: 'PATCH', body: drafts[id] })
+    const updated = await $fetch<Pick<AdminVilla, 'pricePerNight' | 'capacity' | 'active'>>(`/api/admin/villas/${id}`, { method: 'PATCH', body: drafts[id] })
+    const saved = toDraft(updated)
+    serverState.set(id, { ...saved })
+    drafts[id] = { ...saved }
     await refresh()
     savedId.value = id
     setTimeout(() => { if (savedId.value === id) savedId.value = null }, 2500)
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     savingId.value = null
@@ -93,8 +98,8 @@ async function addImage(villa: AdminVilla) {
     draft.alt = ''
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     addingId.value = null
@@ -108,22 +113,23 @@ async function moveImage(villaId: number, imageId: number, move: 'up' | 'down') 
     await $fetch(`/api/admin/villas/${villaId}/images/${imageId}`, { method: 'PATCH', body: { move } })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     busyImage.value = null
   }
 }
 
-async function saveAlt(villaId: number, image: AdminVillaImage) {
+async function saveAlt(villaId: number, image: AdminVilla['images'][number]) {
   actionError.value = ''
   busyImage.value = image.id
   try {
     await $fetch(`/api/admin/villas/${villaId}/images/${image.id}`, { method: 'PATCH', body: { alt: image.alt } })
+    await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     busyImage.value = null
@@ -138,8 +144,8 @@ async function removeImage(villaId: number, imageId: number) {
     await $fetch(`/api/admin/villas/${villaId}/images/${imageId}`, { method: 'DELETE' })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     busyImage.value = null
@@ -177,7 +183,7 @@ useHead({ title: 'Backoffice · Villa' })
       <div class="admin-villa-settings">
         <div class="field">
           <label>Harga / malam</label>
-          <input v-model.number="row.draft.pricePerNight" class="input" type="number" min="0" step="50000">
+          <input v-model.number="row.draft.pricePerNight" class="input" type="number" min="1" step="50000">
         </div>
         <div class="field">
           <label>Kapasitas</label>

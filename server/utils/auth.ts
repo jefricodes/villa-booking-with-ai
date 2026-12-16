@@ -3,12 +3,25 @@ import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from '
 
 const COOKIE_NAME = 'villa_admin'
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+const MIN_SESSION_SECRET_LENGTH = 32
 
-// Backoffice credentials. These are the single admin account used by the
-// production site. Keep them here (or override with NUXT_ADMIN_EMAIL /
-// NUXT_ADMIN_PASSWORD secrets) rather than relying on a session secret.
-const ADMIN_EMAIL = 'admin@gmail.com'
-const ADMIN_PASSWORD = 'admin123456'
+export const DEV_ADMIN_EMAIL = 'admin@gmail.com'
+export const DEV_ADMIN_PASSWORD = 'admin123456'
+export const DEV_SESSION_SECRET = 'dev-only-session-secret-change-me'
+
+export interface AdminConfig {
+  email: string
+  password: string
+  sessionSecret: string
+}
+
+export interface RawAdminConfig {
+  adminEmail?: unknown
+  adminPassword?: unknown
+  sessionSecret?: unknown
+}
+
+const encoder = new TextEncoder()
 
 function toHex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)]
@@ -17,52 +30,109 @@ function toHex(buffer: ArrayBuffer): string {
 }
 
 /** Constant-time string comparison to avoid leaking secrets by timing. */
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
+export function safeEqual(a: string, b: string): boolean {
+  const left = encoder.encode(a)
+  const right = encoder.encode(b)
+  if (left.length !== right.length) return false
   let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  for (let i = 0; i < left.length; i++) diff |= left[i]! ^ right[i]!
   return diff === 0
 }
 
-async function sign(value: string): Promise<string> {
-  // Derive a deterministic signature from the admin credentials themselves,
-  // so no separate session secret is required.
+async function hmacHex(secret: string, value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(`${ADMIN_EMAIL}:${ADMIN_PASSWORD}`),
+    encoder.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
   )
-  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value))
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(value))
   return toHex(signature)
 }
 
-export function getAdminCredentials(event: H3Event): { email: string, password: string } {
-  const config = useRuntimeConfig(event)
-  const email = String(config.adminEmail ?? ADMIN_EMAIL)
-  const password = String(config.adminPassword ?? ADMIN_PASSWORD)
+/**
+ * Resolve admin credentials and the session signing secret. Development uses
+ * documented defaults; production fails closed when anything is missing or
+ * still set to a development default.
+ */
+export function resolveAdminConfig(raw: RawAdminConfig, dev: boolean): AdminConfig {
+  let email = String(raw.adminEmail ?? '').trim()
+  let password = String(raw.adminPassword ?? '')
+  let sessionSecret = String(raw.sessionSecret ?? '')
 
-  if (!email || !password) {
+  if (dev) {
+    if (!email) email = DEV_ADMIN_EMAIL
+    if (!password) password = DEV_ADMIN_PASSWORD
+    if (!sessionSecret) sessionSecret = DEV_SESSION_SECRET
+  }
+
+  if (!email || !password || !sessionSecret) {
     throw createError({
       statusCode: 503,
-      statusMessage: 'Backoffice belum dikonfigurasi. Set NUXT_ADMIN_EMAIL dan NUXT_ADMIN_PASSWORD.',
+      statusMessage: 'Backoffice belum dikonfigurasi. Set NUXT_ADMIN_EMAIL, NUXT_ADMIN_PASSWORD, dan NUXT_SESSION_SECRET.',
     })
   }
 
-  return { email, password }
+  if (!dev) {
+    if (password === DEV_ADMIN_PASSWORD) {
+      throw createError({
+        statusCode: 503,
+        statusMessage: 'NUXT_ADMIN_PASSWORD masih memakai password development. Gunakan password kuat.',
+      })
+    }
+    if (sessionSecret === DEV_SESSION_SECRET || sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
+      throw createError({
+        statusCode: 503,
+        statusMessage: `NUXT_SESSION_SECRET minimal ${MIN_SESSION_SECRET_LENGTH} karakter dan tidak boleh memakai nilai development.`,
+      })
+    }
+  }
+
+  return { email, password, sessionSecret }
+}
+
+function getAdminConfig(event: H3Event): AdminConfig {
+  const config = useRuntimeConfig(event)
+  return resolveAdminConfig({
+    adminEmail: config.adminEmail,
+    adminPassword: config.adminPassword,
+    sessionSecret: config.sessionSecret,
+  }, Boolean(import.meta.dev))
+}
+
+export async function signAdminToken(secret: string, expiresAt: number): Promise<string> {
+  const payload = String(expiresAt)
+  return `${payload}.${await hmacHex(secret, payload)}`
+}
+
+export async function verifyAdminToken(
+  secret: string,
+  token: string | undefined,
+  now = Date.now(),
+): Promise<boolean> {
+  const parts = token?.split('.') ?? []
+  if (parts.length !== 2) return false
+  const [payload, signature] = parts
+  if (!payload || !signature) return false
+  const expiresAt = Number(payload)
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return false
+  const expected = await hmacHex(secret, payload)
+  return safeEqual(signature, expected)
 }
 
 export function assertAdminPassword(event: H3Event, email: string, candidate: string): void {
-  const { email: expectedEmail, password } = getAdminCredentials(event)
-  if (!safeEqual(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase()) || !safeEqual(candidate, password)) {
+  const { email: expectedEmail, password } = getAdminConfig(event)
+  const emailOk = safeEqual(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase())
+  const passwordOk = safeEqual(candidate, password)
+  if (!emailOk || !passwordOk) {
     throw createError({ statusCode: 401, statusMessage: 'Email atau password salah' })
   }
 }
 
 export async function createAdminSession(event: H3Event): Promise<void> {
-  const payload = String(Date.now() + SESSION_TTL_MS)
-  const token = `${payload}.${await sign(payload)}`
+  const { sessionSecret } = getAdminConfig(event)
+  const token = await signAdminToken(sessionSecret, Date.now() + SESSION_TTL_MS)
   setCookie(event, COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -77,16 +147,9 @@ export function clearAdminSession(event: H3Event): void {
 }
 
 export async function requireAdmin(event: H3Event): Promise<void> {
-  getAdminCredentials(event)
-
-  const token = getCookie(event, COOKIE_NAME)
-  const [payload, signature] = token?.split('.') ?? []
-  if (!payload || !signature || !Number.isFinite(Number(payload)) || Number(payload) < Date.now()) {
+  const { sessionSecret } = getAdminConfig(event)
+  const valid = await verifyAdminToken(sessionSecret, getCookie(event, COOKIE_NAME))
+  if (!valid) {
     throw createError({ statusCode: 401, statusMessage: 'Silakan login sebagai admin' })
-  }
-
-  const expected = await sign(payload)
-  if (!safeEqual(signature, expected)) {
-    throw createError({ statusCode: 401, statusMessage: 'Sesi admin tidak valid' })
   }
 }

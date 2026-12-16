@@ -1,11 +1,15 @@
 import { and, eq } from 'drizzle-orm'
 import { createError, readBody } from 'h3'
 import { z } from 'zod'
-import { bookings, villas } from '../../database/schema'
-import { findConflictingBooking, generateBookingCode, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
-import { formatDateID, formatIDR, isValidISODate, nightsBetween, todayISO } from '../../utils/dates'
-import { escapeTelegramHtml, notifyTelegram } from '../../utils/telegram'
+import { villas } from '../../database/schema'
+import type { Booking } from '../../database/schema'
+import { findConflictingBooking, generateBookingCode, insertBookingIfAvailable, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
+import { formatDateID, formatIDR, isValidISODate, nightsBetween, todayISO } from '../../../shared/utils/dates'
+import { MAX_NIGHTS } from '../../../shared/utils/booking'
+import { escapeTelegramHtml, scheduleTelegramNotification } from '../../utils/telegram'
 import { parseInput } from '../../utils/validation'
+import { toPublicBooking } from '../../utils/publicBooking'
+import { enforceRateLimit } from '../../utils/rateLimit'
 
 const bookingInput = z.object({
   villaId: z.coerce.number().int().positive(),
@@ -19,9 +23,16 @@ const bookingInput = z.object({
 })
 
 const CODE_ATTEMPTS = 5
+const MAX_ACTIVE_PENDING_PER_EMAIL = 2
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'object' && error !== null && 'message' in error) return String(error.message)
+  return String(error)
+}
 
 function isDuplicateCodeError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String((error as any)?.message ?? error)
+  const message = errorText(error)
   return /unique constraint failed/i.test(message) && /bookings\.code/i.test(message)
 }
 
@@ -35,11 +46,16 @@ export default defineEventHandler(async (event) => {
   if (nights < 1) {
     throw createError({ statusCode: 400, statusMessage: 'Tanggal check-out harus setelah check-in' })
   }
+  if (nights > MAX_NIGHTS) {
+    throw createError({ statusCode: 400, statusMessage: `Maksimal menginap ${MAX_NIGHTS} malam` })
+  }
   if (data.checkIn < todayISO()) {
     throw createError({ statusCode: 400, statusMessage: 'Tanggal check-in tidak boleh di masa lalu' })
   }
 
   const db = useDB(event)
+  await enforceRateLimit(event, db, 'booking-create', 10, 600)
+
   const villa = await db
     .select()
     .from(villas)
@@ -53,39 +69,31 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: `Villa ini maksimal ${villa.capacity} tamu` })
   }
 
-  const conflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut)
-  if (conflict) {
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'Tanggal yang dipilih sudah dibooking. Silakan pilih tanggal lain.',
-      data: { conflict },
-    })
-  }
-
   const totalPrice = nights * villa.pricePerNight
 
-  let booking: typeof bookings.$inferSelect | undefined
+  let booking: Booking | undefined
+  let dateConflict = false
   for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
     try {
-      booking = await db
-        .insert(bookings)
-        .values({
-          code: generateBookingCode(),
-          villaId: villa.id,
-          guestName: data.guestName,
-          guestEmail: data.guestEmail,
-          guestPhone: data.guestPhone,
-          checkIn: data.checkIn,
-          checkOut: data.checkOut,
-          guests: data.guests,
-          nights,
-          totalPrice,
-          notes: data.notes || null,
-          status: 'pending_payment',
-          paymentExpiresAt: paymentDeadline(),
-        })
-        .returning()
-        .get()
+      const inserted = await insertBookingIfAvailable(db, {
+        code: generateBookingCode(),
+        villaId: villa.id,
+        guestName: data.guestName,
+        guestEmail: data.guestEmail,
+        guestPhone: data.guestPhone,
+        checkIn: data.checkIn,
+        checkOut: data.checkOut,
+        guests: data.guests,
+        nights,
+        totalPrice,
+        notes: data.notes || null,
+        paymentExpiresAt: paymentDeadline(),
+      }, { maxActivePendingPerEmail: MAX_ACTIVE_PENDING_PER_EMAIL })
+      if (!inserted) {
+        dateConflict = true
+        break
+      }
+      booking = inserted
       break
     }
     catch (error) {
@@ -95,24 +103,24 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  if (dateConflict) {
+    const conflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut)
+    if (conflict) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Tanggal yang dipilih sudah dibooking. Silakan pilih tanggal lain.',
+      })
+    }
+    throw createError({
+      statusCode: 429,
+      statusMessage: 'Masih ada reservasi menunggu pembayaran untuk email ini. Selesaikan atau batalkan dulu.',
+    })
+  }
   if (!booking) {
     throw createError({ statusCode: 500, statusMessage: 'Gagal membuat kode reservasi. Silakan coba lagi.' })
   }
 
-  // Re-check after inserting to close the race between two simultaneous
-  // requests that both saw the villa as free. If another booking slipped in,
-  // remove ours and ask the guest to pick another date.
-  const racedConflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut, booking.id)
-  if (racedConflict) {
-    await db.delete(bookings).where(eq(bookings.id, booking.id))
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'Tanggal yang dipilih baru saja dibooking orang lain. Silakan pilih tanggal lain.',
-      data: { conflict: racedConflict },
-    })
-  }
-
-  await notifyTelegram(event, [
+  scheduleTelegramNotification(event, [
     '🏝️ <b>Reservasi baru masuk</b>',
     `Kode: <code>${escapeTelegramHtml(booking.code)}</code>`,
     `Villa: ${escapeTelegramHtml(villa.name)}`,
@@ -120,8 +128,8 @@ export default defineEventHandler(async (event) => {
     `Check-in: ${formatDateID(booking.checkIn)}`,
     `Check-out: ${formatDateID(booking.checkOut)} (${booking.nights} malam)`,
     `Total: ${formatIDR(booking.totalPrice)}`,
-    `Status: ${STATUS_LABELS[booking.status as keyof typeof STATUS_LABELS] ?? booking.status}`,
+    `Status: ${STATUS_LABELS[booking.status] ?? booking.status}`,
   ].join('\n'))
 
-  return { ...booking, villa }
+  return toPublicBooking(booking, villa)
 })

@@ -1,9 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, gt } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings, villas } from '../../../database/schema'
 import { expireStaleBookings } from '../../../utils/bookings'
-import { formatDateID, formatIDR } from '../../../utils/dates'
-import { escapeTelegramHtml, notifyTelegram } from '../../../utils/telegram'
+import { formatDateID, formatIDR } from '../../../../shared/utils/dates'
+import { escapeTelegramHtml, scheduleTelegramNotification } from '../../../utils/telegram'
+import { enforceRateLimit } from '../../../utils/rateLimit'
+import { toPublicBooking } from '../../../utils/publicBooking'
 
 /**
  * Simulated payment: there is no payment gateway, the booking is simply
@@ -12,43 +14,65 @@ import { escapeTelegramHtml, notifyTelegram } from '../../../utils/telegram'
 export default defineEventHandler(async (event) => {
   const code = (getRouterParam(event, 'code') ?? '').toUpperCase()
   const db = useDB(event)
-  await expireStaleBookings(db)
+  await enforceRateLimit(event, db, 'booking-pay', 20, 300)
 
-  const booking = await db.select().from(bookings).where(eq(bookings.code, code)).get()
-  if (!booking) {
-    throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
-  }
-  if (booking.status === 'cancelled') {
-    throw createError({ statusCode: 400, statusMessage: 'Reservasi sudah dibatalkan' })
-  }
-  if (booking.status === 'expired') {
-    throw createError({
-      statusCode: 410,
-      statusMessage: 'Waktu pembayaran 15 menit sudah habis. Villa sudah dilepas, silakan pesan ulang.',
-    })
-  }
-  if (booking.status === 'confirmed') {
-    return booking
-  }
-
+  const nowIso = new Date().toISOString()
   const updated = await db
     .update(bookings)
-    .set({ status: 'confirmed', paidAt: new Date().toISOString() })
-    .where(eq(bookings.id, booking.id))
+    .set({ status: 'confirmed', paidAt: nowIso })
+    .where(and(
+      eq(bookings.code, code),
+      eq(bookings.status, 'pending_payment'),
+      gt(bookings.paymentExpiresAt, nowIso),
+    ))
     .returning()
     .get()
 
-  const villa = await db.select().from(villas).where(eq(villas.id, booking.villaId)).get()
+  if (!updated) {
+    await expireStaleBookings(db)
+    const row = await db
+      .select({ booking: bookings, villa: villas })
+      .from(bookings)
+      .innerJoin(villas, eq(bookings.villaId, villas.id))
+      .where(eq(bookings.code, code))
+      .get()
+    if (!row) {
+      throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
+    }
+    if (row.booking.status === 'confirmed') {
+      return toPublicBooking(row.booking, row.villa)
+    }
+    if (row.booking.status === 'cancelled') {
+      throw createError({ statusCode: 400, statusMessage: 'Reservasi sudah dibatalkan' })
+    }
+    if (row.booking.status === 'expired') {
+      throw createError({
+        statusCode: 410,
+        statusMessage: 'Waktu pembayaran 15 menit sudah habis. Villa sudah dilepas, silakan pesan ulang.',
+      })
+    }
+    throw createError({ statusCode: 409, statusMessage: 'Status reservasi berubah. Silakan muat ulang.' })
+  }
 
-  await notifyTelegram(event, [
+  const row = await db
+    .select({ booking: bookings, villa: villas })
+    .from(bookings)
+    .innerJoin(villas, eq(bookings.villaId, villas.id))
+    .where(eq(bookings.id, updated.id))
+    .get()
+  if (!row) {
+    throw createError({ statusCode: 500, statusMessage: 'Reservasi tidak ditemukan setelah pembayaran' })
+  }
+
+  scheduleTelegramNotification(event, [
     '💳 <b>Pembayaran diterima</b>',
     `Kode: <code>${escapeTelegramHtml(updated.code)}</code>`,
-    `Villa: ${escapeTelegramHtml(villa?.name ?? '-')}`,
+    `Villa: ${escapeTelegramHtml(row.villa.name)}`,
     `Tamu: ${escapeTelegramHtml(updated.guestName)}`,
     `Menginap: ${formatDateID(updated.checkIn)} – ${formatDateID(updated.checkOut)}`,
     `Total: ${formatIDR(updated.totalPrice)}`,
     'Status: Terkonfirmasi ✅',
   ].join('\n'))
 
-  return updated
+  return toPublicBooking(row.booking, row.villa)
 })

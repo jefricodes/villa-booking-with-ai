@@ -6,7 +6,7 @@ import { requireAdmin } from '../../../utils/auth'
 import { parseInput } from '../../../utils/validation'
 
 const updateInput = z.object({
-  pricePerNight: z.coerce.number().int().min(0).optional(),
+  pricePerNight: z.coerce.number().int().min(1).optional(),
   capacity: z.coerce.number().int().min(1).max(20).optional(),
   active: z.boolean().optional(),
 })

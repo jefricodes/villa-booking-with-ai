@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import type { PublicBooking } from '#shared/types/api'
+import { PAYMENT_WINDOW_SECONDS } from '#shared/utils/booking'
+
 const route = useRoute()
 const code = computed(() => String(route.params.code).toUpperCase())
 
-const { data: booking, error, refresh } = await useFetch<any>(() => `/api/bookings/${code.value}`)
+const { data: booking, error, refresh } = await useFetch<PublicBooking>(() => `/api/bookings/${code.value}`)
 
 const method = ref('transfer')
 const paying = ref(false)
@@ -32,7 +35,6 @@ async function copyCode() {
   setTimeout(() => { copied.value = false }, 2000)
 }
 
-const PAYMENT_WINDOW_SECONDS = 15 * 60
 const mounted = ref(false)
 const remainingSeconds = ref(0)
 const timeUp = ref(false)
@@ -108,8 +110,10 @@ const countdownLabel = computed(() => {
 const timerUrgent = computed(() => remainingSeconds.value > 0 && remainingSeconds.value <= 120)
 const timerProgress = computed(() => Math.max(0, Math.min(100, (remainingSeconds.value / PAYMENT_WINDOW_SECONDS) * 100)))
 
-function errorMessage(err: any): string {
-  return err?.data?.statusMessage || err?.data?.message || err?.statusMessage || err?.message || 'Terjadi kesalahan.'
+function isGoneError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  if ('statusCode' in err && err.statusCode === 410) return true
+  return 'data' in err && !!err.data && typeof err.data === 'object' && 'statusCode' in err.data && err.data.statusCode === 410
 }
 
 async function pay() {
@@ -118,12 +122,12 @@ async function pay() {
   paying.value = true
   try {
     await new Promise(resolve => setTimeout(resolve, 700))
-    await $fetch(`/api/bookings/${code.value}/pay`, { method: 'POST' })
+    await $fetch<PublicBooking>(`/api/bookings/${code.value}/pay`, { method: 'POST' })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
-    if (err?.statusCode === 410 || err?.data?.statusCode === 410) {
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Terjadi kesalahan.')
+    if (isGoneError(err)) {
       await refresh()
     }
   }
@@ -137,11 +141,11 @@ async function cancel() {
   actionError.value = ''
   cancelling.value = true
   try {
-    await $fetch(`/api/bookings/${code.value}/cancel`, { method: 'POST' })
+    await $fetch<PublicBooking>(`/api/bookings/${code.value}/cancel`, { method: 'POST' })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Terjadi kesalahan.')
   }
   finally {
     cancelling.value = false
@@ -182,7 +186,6 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
             <div class="spec"><span>Tamu</span><strong>{{ booking.guestName }} · {{ booking.guests }} orang</strong></div>
             <div class="spec"><span>Email</span><strong>{{ booking.guestEmail }}</strong></div>
             <div class="spec"><span>Telepon</span><strong>{{ booking.guestPhone }}</strong></div>
-            <div v-if="booking.notes" class="spec"><span>Catatan</span><strong>{{ booking.notes }}</strong></div>
           </div>
 
           <div class="summary-box">

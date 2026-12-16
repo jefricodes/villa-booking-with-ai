@@ -1,28 +1,11 @@
 <script setup lang="ts">
-interface VillaImage {
-  id: number
-  url: string
-  alt: string
-  sortOrder: number
-}
-
-interface PublicVilla {
-  id: number
-  slug: string
-  name: string
-  tagline: string
-  description: string
-  pricePerNight: number
-  capacity: number
-  bedrooms: number
-  images: VillaImage[]
-  bookedRanges: Array<{ checkIn: string, checkOut: string }>
-}
+import type { AvailabilityResponse, PublicBooking, PublicVillaDetail } from '#shared/types/api'
+import { MAX_NIGHTS } from '#shared/utils/booking'
 
 const route = useRoute()
 const slug = computed(() => String(route.params.slug))
 
-const { data: villa, error: villaError } = await useFetch<PublicVilla>(() => `/api/villas/${slug.value}`)
+const { data: villa, error: villaError } = await useFetch<PublicVillaDetail>(() => `/api/villas/${slug.value}`)
 
 const form = reactive({
   checkIn: '',
@@ -36,6 +19,7 @@ const form = reactive({
 
 const today = todayISO()
 const minCheckOut = computed(() => form.checkIn ? addDaysISO(form.checkIn, 1) : addDaysISO(today, 1))
+const maxCheckOut = computed(() => form.checkIn ? addDaysISO(form.checkIn, MAX_NIGHTS) : undefined)
 const nights = computed(() => form.checkIn && form.checkOut ? nightsBetween(form.checkIn, form.checkOut) : 0)
 const estimate = computed(() => nights.value > 0 && villa.value ? nights.value * villa.value.pricePerNight : 0)
 
@@ -44,23 +28,13 @@ const mainImage = computed(() => villa.value?.images?.[activeImage.value] ?? vil
 const imageFailed = ref(false)
 watch(() => mainImage.value?.url, () => { imageFailed.value = false })
 
-const availability = ref<{ available: boolean | null, conflict: any } | null>(null)
+const availability = ref<AvailabilityResponse | null>(null)
 const checking = ref(false)
 const availabilityError = ref('')
 const submitting = ref(false)
 const submitError = ref('')
 let checkTimer: ReturnType<typeof setTimeout> | undefined
 let checkSequence = 0
-
-function errorMessage(err: any): string {
-  const issue = err?.data?.data?.issues?.[0]
-  return issue?.message
-    || err?.data?.statusMessage
-    || err?.data?.message
-    || err?.statusMessage
-    || err?.message
-    || 'Terjadi kesalahan, coba lagi.'
-}
 
 async function checkAvailability() {
   // Ignore responses from older date selections that resolve late.
@@ -72,16 +46,16 @@ async function checkAvailability() {
   }
   checking.value = true
   try {
-    const result = await $fetch<any>(`/api/villas/${villa.value.id}/availability`, {
+    const result = await $fetch<AvailabilityResponse>(`/api/villas/${villa.value.id}/availability`, {
       query: { checkIn: form.checkIn, checkOut: form.checkOut },
     })
     if (sequence !== checkSequence) return
     availability.value = result
   }
-  catch (err: any) {
+  catch (err: unknown) {
     if (sequence !== checkSequence) return
     availability.value = null
-    availabilityError.value = errorMessage(err)
+    availabilityError.value = apiErrorMessage(err)
   }
   finally {
     if (sequence === checkSequence) checking.value = false
@@ -107,13 +81,17 @@ async function submit() {
     submitError.value = 'Tanggal check-out harus setelah check-in.'
     return
   }
+  if (nights.value > MAX_NIGHTS) {
+    submitError.value = `Maksimal menginap ${MAX_NIGHTS} malam.`
+    return
+  }
   if (availability.value && availability.value.available === false) {
     submitError.value = 'Tanggal tersebut sudah terisi. Pilih tanggal lain.'
     return
   }
   submitting.value = true
   try {
-    const booking = await $fetch<any>('/api/bookings', {
+    const booking = await $fetch<PublicBooking>('/api/bookings', {
       method: 'POST',
       body: {
         villaId: villa.value.id,
@@ -128,8 +106,8 @@ async function submit() {
     })
     await navigateTo(`/bookings/${booking.code}`)
   }
-  catch (err: any) {
-    submitError.value = errorMessage(err)
+  catch (err: unknown) {
+    submitError.value = apiErrorMessage(err)
   }
   finally {
     submitting.value = false
@@ -217,7 +195,7 @@ useHead(() => ({ title: villa.value ? `${villa.value.name} · Villa Senja` : 'Vi
                 </div>
                 <div class="field">
                   <label for="checkOut">Check-out</label>
-                  <input id="checkOut" v-model="form.checkOut" class="input" type="date" :min="minCheckOut" required>
+                  <input id="checkOut" v-model="form.checkOut" class="input" type="date" :min="minCheckOut" :max="maxCheckOut" required>
                 </div>
               </div>
 

@@ -11,8 +11,8 @@ async function login() {
     await $fetch('/api/admin/login', { method: 'POST', body: { email: email.value, password: password.value } })
     await navigateTo('/admin')
   }
-  catch (err: any) {
-    error.value = err?.data?.statusMessage || 'Email atau password salah.'
+  catch (err: unknown) {
+    error.value = apiErrorMessage(err, 'Email atau password salah.')
   }
   finally {
     submitting.value = false
@@ -31,7 +31,7 @@ useHead({ title: 'Backoffice · Villa Senja' })
       <form @submit.prevent="login">
         <div class="field">
           <label for="email">Email</label>
-          <input id="email" v-model="email" class="input" type="email" required autofocus placeholder="admin@gmail.com">
+          <input id="email" v-model="email" class="input" type="email" required autofocus placeholder="Email admin">
         </div>
         <div class="field">
           <label for="password">Password</label>

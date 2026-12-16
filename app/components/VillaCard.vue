@@ -1,22 +1,7 @@
 <script setup lang="ts">
-interface VillaImage {
-  id: number
-  url: string
-  alt: string
-}
+import type { PublicVilla } from '#shared/types/api'
 
-interface VillaCardData {
-  id: number
-  slug: string
-  name: string
-  tagline: string
-  pricePerNight: number
-  capacity: number
-  bedrooms: number
-  images?: VillaImage[]
-}
-
-const props = defineProps<{ villa: VillaCardData }>()
+const props = defineProps<{ villa: PublicVilla }>()
 
 const cover = computed(() => props.villa.images?.[0])
 const failed = ref(false)
