@@ -24,6 +24,13 @@
     "vue-router": "^5.5.3",
     "zod": "^4.6.7"
   },
+  "overrides": {
+    "tar": "^8.1.9",
+    "readdir-glob": {
+      "minimatch": "^11.0.13"
+    },
+    "esbuild": "^0.28.2"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261209.1",
     "drizzle-kit": "^0.31.11",

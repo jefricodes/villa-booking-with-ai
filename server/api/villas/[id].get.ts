@@ -3,11 +3,13 @@ import { createError, getRouterParam } from 'h3'
 import { bookings, villas } from '../../database/schema'
 import { todayISO } from '../../../shared/utils/dates'
 import { attachVillaImages } from '../../utils/images'
+import { enforcePublicRateLimit } from '../../utils/rate-limit'
 import type { PublicVillaDetail } from '../../../shared/types/api'
 
 export default defineEventHandler(async (event): Promise<PublicVillaDetail> => {
   const idOrSlug = getRouterParam(event, 'id') ?? ''
   const db = useDB(event)
+  await enforcePublicRateLimit(event, db, 'villa-detail', 120, 60_000)
 
   const villa = await db
     .select({

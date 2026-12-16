@@ -10,6 +10,10 @@ export interface RateLimitResult {
   retryAfterSeconds: number
 }
 
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000
+const RATE_LIMIT_RETENTION_MS = 24 * 60 * 60 * 1000
+let lastCleanupAt = 0
+
 interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>
 }
@@ -59,6 +63,18 @@ export async function consumeRateLimit(
   `)
   const count = Number(row?.count ?? 1)
   const rowWindowStart = Number(row?.window_start ?? windowStart)
+
+  // Bound table growth without adding a write to every request.
+  if (now - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
+    lastCleanupAt = now
+    try {
+      await db.run(sql`DELETE FROM rate_limits WHERE window_start < ${now - RATE_LIMIT_RETENTION_MS}`)
+    }
+    catch (error) {
+      console.error('Rate limit cleanup failed', error)
+    }
+  }
+
   return {
     allowed: count <= limit,
     remaining: Math.max(0, limit - count),
@@ -67,9 +83,9 @@ export async function consumeRateLimit(
 }
 
 /**
- * Throw a 429 when the caller exceeds the window. Fails open if the limiter
- * table is missing (migrations not applied yet) so throttling infrastructure
- * can never break login or bookings.
+ * Throw a 429 when the caller exceeds the window. Fails closed (503) if the
+ * limiter store is unavailable so a missing migration or D1 error cannot
+ * silently disable login/booking protection.
  */
 export async function enforceRateLimit(
   event: H3Event,
@@ -97,6 +113,10 @@ export async function enforceRateLimit(
   catch (error: any) {
     if (error?.statusCode === 429) throw error
     console.error('Rate limiter unavailable', error)
+    throw createError({
+      statusCode: 503,
+      statusMessage: 'Layanan pembatasan permintaan sedang tidak tersedia. Coba lagi sebentar lagi.',
+    })
   }
 }
 

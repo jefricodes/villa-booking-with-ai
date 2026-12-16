@@ -1,10 +1,10 @@
-import { and, eq, gt } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { createError, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { bookings } from '../../../database/schema'
 import { requireAdmin } from '../../../utils/auth'
-import { findConflictingBooking, paymentDeadline } from '../../../utils/bookings'
-import { BOOKING_STATUSES } from '../../../../shared/utils/booking'
+import { findConflictingBooking, paymentDeadline, updateBookingStatusAtomically } from '../../../utils/bookings'
+import { BOOKING_STATUSES, type BookingStatus } from '../../../../shared/utils/booking'
 import { parseInput } from '../../../utils/validation'
 
 const updateInput = z.object({
@@ -26,18 +26,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
 
-  // Re-opening or confirming a booking must not collide with an existing stay.
-  if (status === 'confirmed' || status === 'pending_payment') {
-    const conflict = await findConflictingBooking(db, booking.villaId, booking.checkIn, booking.checkOut, booking.id)
-    if (conflict) {
-      throw createError({
-        statusCode: 409,
-        statusMessage: `Tanggal sudah dipakai reservasi ${conflict.code}`,
-      })
-    }
-  }
-
-  const patch: { status: typeof status, paymentExpiresAt?: string | null, paidAt?: string | null } = { status }
+  const patch: { status: BookingStatus, paymentExpiresAt?: string | null, paidAt?: string | null } = { status }
   if (status === 'pending_payment') {
     // Re-opening gives the guest a fresh 15-minute payment window and clears
     // an earlier payment timestamp so the timeline stays truthful.
@@ -49,39 +38,33 @@ export default defineEventHandler(async (event) => {
     patch.paidAt = now
   }
 
-  if (status === 'confirmed') {
-    // Atomic transition guard: a booking can only be confirmed from a live
-    // pending_payment window. Expired/cancelled rows match nothing, so a
-    // stale admin request can never overwrite a terminal status.
-    const updated = await db
-      .update(bookings)
-      .set(patch)
-      .where(and(
-        eq(bookings.id, id),
-        eq(bookings.status, 'pending_payment'),
-        gt(bookings.paymentExpiresAt, now),
-      ))
-      .returning()
-      .get()
-    if (!updated) {
+  // Status guard, fresh-payment-window guard, and overlap check are one atomic
+  // UPDATE so concurrent admin reopens cannot create overlapping active stays.
+  const updated = await updateBookingStatusAtomically(db, {
+    id,
+    fromStatus: booking.status as BookingStatus,
+    patch,
+    requireFreshPending: status === 'confirmed',
+    rejectOverlap: status === 'confirmed' || status === 'pending_payment',
+    now,
+  })
+
+  if (!updated) {
+    if (status === 'confirmed' || status === 'pending_payment') {
+      const conflict = await findConflictingBooking(db, booking.villaId, booking.checkIn, booking.checkOut, booking.id)
+      if (conflict) {
+        throw createError({
+          statusCode: 409,
+          statusMessage: `Tanggal sudah dipakai reservasi ${conflict.code}`,
+        })
+      }
+    }
+    if (status === 'confirmed') {
       throw createError({
         statusCode: 409,
         statusMessage: 'Reservasi hanya bisa dikonfirmasi dari status menunggu pembayaran yang belum kedaluwarsa',
       })
     }
-    return updated
-  }
-
-  // FIX(race): guard the transition on the status we read above. A request that
-  // lost a race (guest paid/cancelled, another admin acted) matches nothing and
-  // gets a 409 instead of silently overwriting the newer state.
-  const updated = await db
-    .update(bookings)
-    .set(patch)
-    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status)))
-    .returning()
-    .get()
-  if (!updated) {
     throw createError({
       statusCode: 409,
       statusMessage: 'Reservasi sudah berubah status. Muat ulang lalu coba lagi.',

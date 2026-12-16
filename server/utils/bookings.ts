@@ -191,3 +191,57 @@ export async function cancelBookingIfPending(db: AppDB, bookingId: number): Prom
     .returning()
     .get()) ?? null
 }
+export interface AtomicBookingStatusChange {
+  id: number
+  fromStatus: BookingStatus
+  patch: {
+    status: BookingStatus
+    paymentExpiresAt?: string | null
+    paidAt?: string | null
+  }
+  requireFreshPending?: boolean
+  rejectOverlap?: boolean
+  now?: string
+}
+
+/**
+ * Apply an admin status transition atomically: the previous status guard,
+ * optional fresh-payment-window guard, and optional overlap guard all live in
+ * the same UPDATE. This prevents two concurrent admin actions from creating
+ * overlapping active bookings between a separate SELECT and UPDATE.
+ */
+export async function updateBookingStatusAtomically(
+  db: AppDB,
+  change: AtomicBookingStatusChange,
+): Promise<Booking | null> {
+  const now = change.now ?? new Date().toISOString()
+  const conditions = [
+    eq(bookings.id, change.id),
+    eq(bookings.status, change.fromStatus),
+  ]
+  if (change.requireFreshPending) {
+    conditions.push(
+      eq(bookings.status, 'pending_payment'),
+      gt(bookings.paymentExpiresAt, now),
+    )
+  }
+  if (change.rejectOverlap) {
+    conditions.push(sql`NOT EXISTS (
+      SELECT 1 FROM bookings AS conflicting
+      WHERE conflicting.villa_id = ${bookings.villaId}
+        AND conflicting.id <> ${bookings.id}
+        AND conflicting.check_in < ${bookings.checkOut}
+        AND conflicting.check_out > ${bookings.checkIn}
+        AND (
+          conflicting.status = 'confirmed'
+          OR (conflicting.status = 'pending_payment' AND conflicting.payment_expires_at > ${now})
+        )
+    )`)
+  }
+  return (await db
+    .update(bookings)
+    .set(change.patch)
+    .where(and(...conditions))
+    .returning()
+    .get()) ?? null
+}

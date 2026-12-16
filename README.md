@@ -82,8 +82,8 @@ belum disertakan.
 
 ## Proteksi & rate limit
 
-- Endpoint baca publik (`/api/villas/:id/availability` dan
-  `/api/bookings/:code`) memakai binding Cloudflare `PUBLIC_RATE_LIMIT`
+- Endpoint baca publik (`/api/villas`, `/api/villas/:id`, `/api/villas/:id/availability`,
+  dan `/api/bookings/:code`) memakai binding Cloudflare `PUBLIC_RATE_LIMIT`
   (`120` request / `60` detik) agar request panas tidak menulis ke D1; jika
   binding tidak tersedia (development/test) dipakai fallback tabel D1.
 - Endpoint tulis memakai tabel `rate_limits` D1: login admin `10` / 10 menit,
@@ -105,11 +105,13 @@ belum disertakan.
 - `npm run db:migrate:local` / `db:migrate:remote` untuk menerapkan
 
 Migrasi `0003_rapid_tombstone` membuat `auth_state`, `0004_misty_wrecking_crew`
-membuat `rate_limits`, dan `10003_iso_timestamps` menormalkan timestamp
+membuat `rate_limits`, `10003_iso_timestamps` menormalkan timestamp
 `bookings`/`villa_images` ke ISO 8601 UTC (membangun ulang kedua tabel dengan
-data tetap dipertahankan). Jurnal Drizzle (`meta/_journal.json`) sudah
-disinkronkan sampai tag `10003`, sehingga migrasi baru dari `db:generate`
-berikutnya dimulai sebagai `10004_*` setelah seed/migrasi Wrangler.
+data tetap dipertahankan), dan `10004_backfill_villa_images` melengkapi galeri
+default villa pada database yang sempat hanya berisi satu foto per villa.
+Jurnal Drizzle (`meta/_journal.json`) sudah disinkronkan sampai tag `10004`,
+sehingga migrasi baru dari `db:generate` berikutnya dimulai sebagai `10005_*`
+setelah seed/migrasi Wrangler.
 
 ## Testing
 
@@ -125,6 +127,10 @@ konsistensi booking di D1 (race double-booking dibalas 409 dan booking
 `expired`/`cancelled` tidak bisa dikonfirmasi ulang), serta handler admin
 (paginasi/pencarian, dashboard teragregasi, rate limit, dan operasi galeri).
 Test D1 memakai database lokal terisolasi, jadi data development tidak tersentuh.
+
+CI GitHub Actions menjalankan `npm ci`, test, typecheck, production build, dan
+audit dependency production. Dependabot memantau dependency npm dan GitHub
+Actions.
 
 ## Deploy (Cloudflare)
 
