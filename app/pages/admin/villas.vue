@@ -1,7 +1,23 @@
 <script setup lang="ts">
-import type { AdminVilla } from '#shared/types/api'
+definePageMeta({ layout: 'admin' })
 
-definePageMeta({ middleware: 'admin', layout: 'admin' })
+interface AdminVillaImage {
+  id: number
+  url: string
+  alt: string
+  sortOrder: number
+}
+
+interface AdminVilla {
+  id: number
+  slug: string
+  name: string
+  bedrooms: number
+  pricePerNight: number
+  capacity: number
+  active: boolean
+  images: AdminVillaImage[]
+}
 
 interface Draft {
   pricePerNight: number
@@ -18,60 +34,44 @@ const savedId = ref<number | null>(null)
 const busyImage = ref<number | null>(null)
 const addingId = ref<number | null>(null)
 const actionError = ref('')
-const serverState = new Map<number, Draft>()
 
-function toDraft(villa: Pick<AdminVilla, 'pricePerNight' | 'capacity' | 'active'>): Draft {
-  return {
-    pricePerNight: villa.pricePerNight,
-    capacity: villa.capacity,
-    active: villa.active,
+// FIX(reactivity): seed draft state in a watcher instead of writing to
+// reactive state inside a computed. Mutating during a computed can trigger
+// extra renders and Vue warnings.
+function seedDrafts(list: AdminVilla[]) {
+  for (const villa of list) {
+    if (!drafts[villa.id]) {
+      drafts[villa.id] = {
+        pricePerNight: villa.pricePerNight,
+        capacity: villa.capacity,
+        active: villa.active,
+      }
+    }
+    if (!newImages[villa.id]) {
+      newImages[villa.id] = { url: '', alt: '' }
+    }
   }
 }
 
-function sameDraft(a: Draft, b: Draft): boolean {
-  return a.pricePerNight === b.pricePerNight && a.capacity === b.capacity && a.active === b.active
-}
+watch(villas, (list) => { if (list) seedDrafts(list) }, { immediate: true })
 
 // Combine each villa with its editable draft state. Indexed access is
-// undefined-checked by the project's strict TS config, so normalise it once
-// here instead of using non-null assertions in the template.
-const rows = computed(() => (villas.value ?? []).map((villa) => {
-  let draft = drafts[villa.id]
-  if (!draft) {
-    draft = toDraft(villa)
-    drafts[villa.id] = draft
-    serverState.set(villa.id, { ...draft })
-  }
-  let imageDraft = newImages[villa.id]
-  if (!imageDraft) {
-    imageDraft = { url: '', alt: '' }
-    newImages[villa.id] = imageDraft
-  }
-  return { villa, draft, imageDraft }
+// undefined-checked by the project's strict TS config, so skip incomplete rows
+// instead of using non-null assertions in the template.
+type VillaRow = { villa: AdminVilla, draft: Draft, imageDraft: { url: string, alt: string } }
+const rows = computed<VillaRow[]>(() => (villas.value ?? []).flatMap((villa) => {
+  const draft = drafts[villa.id]
+  const imageDraft = newImages[villa.id]
+  if (!draft || !imageDraft) return []
+  return [{ villa, draft, imageDraft }]
 }))
-
-// Refresh server values only for cards without unsaved local edits.
-watch(villas, (list) => {
-  for (const villa of list ?? []) {
-    const nextServer = toDraft(villa)
-    const previousServer = serverState.get(villa.id)
-    const draft = drafts[villa.id]
-    if (!draft || !previousServer || sameDraft(draft, previousServer)) {
-      drafts[villa.id] = { ...nextServer }
-    }
-    serverState.set(villa.id, nextServer)
-  }
-})
 
 async function saveSettings(id: number) {
   actionError.value = ''
   savedId.value = null
   savingId.value = id
   try {
-    const updated = await $fetch<Pick<AdminVilla, 'pricePerNight' | 'capacity' | 'active'>>(`/api/admin/villas/${id}`, { method: 'PATCH', body: drafts[id] })
-    const saved = toDraft(updated)
-    serverState.set(id, { ...saved })
-    drafts[id] = { ...saved }
+    await $fetch(`/api/admin/villas/${id}`, { method: 'PATCH', body: drafts[id] })
     await refresh()
     savedId.value = id
     setTimeout(() => { if (savedId.value === id) savedId.value = null }, 2500)
@@ -121,7 +121,7 @@ async function moveImage(villaId: number, imageId: number, move: 'up' | 'down') 
   }
 }
 
-async function saveAlt(villaId: number, image: AdminVilla['images'][number]) {
+async function saveAlt(villaId: number, image: AdminVillaImage) {
   actionError.value = ''
   busyImage.value = image.id
   try {

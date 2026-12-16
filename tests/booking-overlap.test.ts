@@ -3,13 +3,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { bookings } from '../server/database/schema'
 import type { Booking } from '../server/database/schema'
 import {
+  cancelBookingIfPending,
+  confirmBookingIfPending,
   expireStaleBookings,
-  expireStaleBookingsIfDue,
   findConflictingBooking,
   insertBookingIfAvailable,
-  transitionBooking,
 } from '../server/utils/bookings'
-import { consumeRateLimit } from '../server/utils/rateLimit'
+import { consumeRateLimit } from '../server/utils/rate-limit'
 import type { AppDB } from '../server/utils/db'
 import { createTestDatabase } from './helpers/d1'
 
@@ -163,46 +163,32 @@ describe('atomic booking writes', () => {
     expect(await insertBookingIfAvailable(db, newBookingInput('CAP-3', '2027-03-01', '2027-03-03'), options)).toBeNull()
   })
 
-  it('transitions an admin reopen only when no other booking overlaps', async () => {
-    const confirmed = await createBooking({ status: 'confirmed', paymentExpiresAt: null })
-    const cancelled = await createBooking({ code: 'REOPEN-1', status: 'cancelled' })
+  it('confirms only pending, unexpired bookings', async () => {
+    const booking: Booking = await createBooking()
+    const updated = await confirmBookingIfPending(db, booking.id)
+    expect(updated?.status).toBe('confirmed')
 
-    expect(await transitionBooking(db, cancelled, 'confirmed')).toBe('conflict')
-    const afterConflict = await db.select().from(bookings).where(eq(bookings.id, cancelled.id)).get()
-    expect(afterConflict?.status).toBe('cancelled')
-
-    await db.update(bookings).set({ status: 'cancelled' }).where(eq(bookings.id, confirmed.id))
-    expect(await transitionBooking(db, cancelled, 'pending_payment')).toBe('updated')
-    const reopened = await db.select().from(bookings).where(eq(bookings.id, cancelled.id)).get()
-    expect(reopened?.status).toBe('pending_payment')
-    expect(reopened?.paidAt).toBeNull()
-    expect(reopened?.paymentExpiresAt).toMatch(ISO_TIMESTAMP)
+    const expired = await createBooking({ paymentExpiresAt: '2020-01-01T00:00:00.000Z' })
+    expect(await confirmBookingIfPending(db, expired.id)).toBeNull()
   })
 
-  it('rejects a transition when another writer changed the status first', async () => {
-    const booking: Booking = await createBooking()
-    await db.update(bookings).set({ status: 'cancelled' }).where(eq(bookings.id, booking.id))
-    expect(await transitionBooking(db, booking, 'confirmed')).toBe('changed')
+  it('cancels only pending bookings', async () => {
+    const booking = await createBooking()
+    const updated = await cancelBookingIfPending(db, booking.id)
+    expect(updated?.status).toBe('cancelled')
+
+    const confirmed = await createBooking({ status: 'confirmed', paymentExpiresAt: null })
+    expect(await cancelBookingIfPending(db, confirmed.id)).toBeNull()
   })
 })
 
 describe('rate limiting table', () => {
   it('allows up to the limit, blocks the next request, and reports retry time', async () => {
-    const key = `test:${Date.now()}:${sequence++}`
-    expect((await consumeRateLimit(db, key, 2, 60)).allowed).toBe(true)
-    expect((await consumeRateLimit(db, key, 2, 60)).allowed).toBe(true)
-    const blocked = await consumeRateLimit(db, key, 2, 60)
+    const bucket = `test:${Date.now()}:${sequence++}`
+    expect((await consumeRateLimit(db, bucket, 2, 60_000)).allowed).toBe(true)
+    expect((await consumeRateLimit(db, bucket, 2, 60_000)).allowed).toBe(true)
+    const blocked = await consumeRateLimit(db, bucket, 2, 60_000)
     expect(blocked.allowed).toBe(false)
     expect(blocked.retryAfterSeconds).toBeGreaterThan(0)
-  })
-})
-
-describe('expiry sweep throttle', () => {
-  it('skips rapid follow-up sweeps but still expires on a direct call', async () => {
-    const booking = await createBooking({ paymentExpiresAt: '2020-01-01T00:00:00.000Z' })
-    await expireStaleBookingsIfDue(db, 1_000_000)
-    await expireStaleBookings(db)
-    const row = await db.select().from(bookings).where(eq(bookings.id, booking.id)).get()
-    expect(row?.status).toBe('expired')
   })
 })

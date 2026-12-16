@@ -1,12 +1,12 @@
-# Local development: copy to `.env` (Nuxt reads `.env`).
-# Wrangler reads `.dev.vars`; keep both in sync or export the same values.
+# Local development: copy to `.dev.vars` and keep the same values in `.env`
+# (Nuxt reads `.env`, Wrangler reads `.dev.vars`; both are git-ignored).
 # Production: set these as Cloudflare secrets (`npx wrangler secret put NAME`).
-# Development falls back to demo credentials when unset; production refuses
-# to start the backoffice while values are missing or still dev defaults.
+# There are no default credentials: missing/invalid values disable the backoffice (HTTP 503).
 
 NUXT_ADMIN_EMAIL=admin@example.com
-NUXT_ADMIN_PASSWORD=
-# Minimum 32 characters, must differ from the development default.
+# Generate with: npm run hash:password -- '<password>'
+NUXT_ADMIN_PASSWORD_HASH=
+# Minimum 32 characters, different from NUXT_ADMIN_PASSWORD_HASH.
 # Rotating this value invalidates every existing admin session.
 NUXT_SESSION_SECRET=
 # Optional: Telegram notifications (leave empty to disable).

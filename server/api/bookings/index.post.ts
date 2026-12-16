@@ -6,10 +6,10 @@ import type { Booking } from '../../database/schema'
 import { findConflictingBooking, generateBookingCode, insertBookingIfAvailable, paymentDeadline, STATUS_LABELS } from '../../utils/bookings'
 import { formatDateID, formatIDR, isValidISODate, nightsBetween, todayISO } from '../../../shared/utils/dates'
 import { MAX_NIGHTS } from '../../../shared/utils/booking'
-import { escapeTelegramHtml, scheduleTelegramNotification } from '../../utils/telegram'
+import { escapeTelegramHtml, notifyTelegramInBackground } from '../../utils/telegram'
+import { enforceRateLimit } from '../../utils/rate-limit'
+import { sanitizeBookingForPublic } from '../../utils/sanitize'
 import { parseInput } from '../../utils/validation'
-import { toPublicBooking } from '../../utils/publicBooking'
-import { enforceRateLimit } from '../../utils/rateLimit'
 
 const bookingInput = z.object({
   villaId: z.coerce.number().int().positive(),
@@ -25,14 +25,8 @@ const bookingInput = z.object({
 const CODE_ATTEMPTS = 5
 const MAX_ACTIVE_PENDING_PER_EMAIL = 2
 
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'object' && error !== null && 'message' in error) return String(error.message)
-  return String(error)
-}
-
 function isDuplicateCodeError(error: unknown): boolean {
-  const message = errorText(error)
+  const message = error instanceof Error ? error.message : String((error as any)?.message ?? error)
   return /unique constraint failed/i.test(message) && /bookings\.code/i.test(message)
 }
 
@@ -54,7 +48,10 @@ export default defineEventHandler(async (event) => {
   }
 
   const db = useDB(event)
-  await enforceRateLimit(event, db, 'booking-create', 10, 600)
+
+  // Throttle public booking creation per client IP so an attacker cannot
+  // mass-hold every date with 15-minute pending bookings.
+  await enforceRateLimit(event, db, 'booking-create', 15, 10 * 60 * 1000)
 
   const villa = await db
     .select()
@@ -71,11 +68,12 @@ export default defineEventHandler(async (event) => {
 
   const totalPrice = nights * villa.pricePerNight
 
-  let booking: Booking | undefined
-  let dateConflict = false
+  let booking: Booking | null = null
   for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
     try {
-      const inserted = await insertBookingIfAvailable(db, {
+      // Availability check, per-email pending cap, and INSERT are one atomic
+      // statement. A null result means one of the predicates rejected it.
+      booking = await insertBookingIfAvailable(db, {
         code: generateBookingCode(),
         villaId: villa.id,
         guestName: data.guestName,
@@ -89,11 +87,6 @@ export default defineEventHandler(async (event) => {
         notes: data.notes || null,
         paymentExpiresAt: paymentDeadline(),
       }, { maxActivePendingPerEmail: MAX_ACTIVE_PENDING_PER_EMAIL })
-      if (!inserted) {
-        dateConflict = true
-        break
-      }
-      booking = inserted
       break
     }
     catch (error) {
@@ -103,12 +96,12 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  if (dateConflict) {
+  if (!booking) {
     const conflict = await findConflictingBooking(db, villa.id, data.checkIn, data.checkOut)
     if (conflict) {
       throw createError({
         statusCode: 409,
-        statusMessage: 'Tanggal yang dipilih sudah dibooking. Silakan pilih tanggal lain.',
+        statusMessage: 'Villa tidak tersedia pada tanggal yang dipilih. Silakan pilih tanggal lain.',
       })
     }
     throw createError({
@@ -116,11 +109,10 @@ export default defineEventHandler(async (event) => {
       statusMessage: 'Masih ada reservasi menunggu pembayaran untuk email ini. Selesaikan atau batalkan dulu.',
     })
   }
-  if (!booking) {
-    throw createError({ statusCode: 500, statusMessage: 'Gagal membuat kode reservasi. Silakan coba lagi.' })
-  }
 
-  scheduleTelegramNotification(event, [
+  // Send the Telegram notice after the response instead of making the guest
+  // wait for a slow Telegram API.
+  notifyTelegramInBackground(event, [
     '🏝️ <b>Reservasi baru masuk</b>',
     `Kode: <code>${escapeTelegramHtml(booking.code)}</code>`,
     `Villa: ${escapeTelegramHtml(villa.name)}`,
@@ -128,8 +120,8 @@ export default defineEventHandler(async (event) => {
     `Check-in: ${formatDateID(booking.checkIn)}`,
     `Check-out: ${formatDateID(booking.checkOut)} (${booking.nights} malam)`,
     `Total: ${formatIDR(booking.totalPrice)}`,
-    `Status: ${STATUS_LABELS[booking.status] ?? booking.status}`,
+    `Status: ${STATUS_LABELS[booking.status as keyof typeof STATUS_LABELS] ?? booking.status}`,
   ].join('\n'))
 
-  return toPublicBooking(booking, villa)
+  return sanitizeBookingForPublic({ ...booking, villa })
 })

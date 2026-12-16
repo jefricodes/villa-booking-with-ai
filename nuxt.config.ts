@@ -13,12 +13,16 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
-    preset: 'cloudflare-module'
+    preset: 'cloudflare-module',
   },
   // Booking/admin responses contain guest data; never let a browser or proxy
-  // reuse them. Dynamic public villa responses (availability/booked ranges)
-  // are no-store too; security headers apply site-wide.
+  // reuse them. Public villa availability/booked ranges are dynamic too.
   routeRules: {
+    '/api/admin/**': { headers: { 'cache-control': 'no-store' } },
+    '/api/bookings/**': { headers: { 'cache-control': 'no-store' } },
+    '/api/villas/**': { headers: { 'cache-control': 'no-store' } },
+    '/bookings/**': { headers: { 'cache-control': 'no-store' } },
+    '/admin/**': { headers: { 'cache-control': 'no-store' } },
     '/**': {
       headers: {
         'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
@@ -29,19 +33,16 @@ export default defineNuxtConfig({
         'permissions-policy': 'camera=(), microphone=(), geolocation=()',
       },
     },
-    '/api/admin/**': { headers: { 'cache-control': 'no-store' } },
-    '/api/bookings/**': { headers: { 'cache-control': 'no-store' } },
-    '/api/villas/**': { headers: { 'cache-control': 'no-store' } },
-    '/bookings/**': { headers: { 'cache-control': 'no-store' } },
-    '/admin/**': { headers: { 'cache-control': 'no-store' } },
   },
   runtimeConfig: {
-    // Development falls back to documented demo credentials only when
-    // import.meta.dev is true. Production builds fail closed (HTTP 503) until
-    // NUXT_ADMIN_EMAIL, NUXT_ADMIN_PASSWORD, and NUXT_SESSION_SECRET are set
-    // to non-development values (session secret >= 32 chars).
+    // Required in every environment (no defaults): set them in .dev.vars
+    // locally and with `wrangler secret put` in production.
+    // NUXT_ADMIN_EMAIL / NUXT_ADMIN_PASSWORD_HASH: backoffice login. The hash is
+    // generated with `npm run hash:password -- '<password>'`, never the password.
+    // NUXT_SESSION_SECRET: HMAC key for the admin cookie, min 32 characters and
+    // separate from the password hash.
     adminEmail: '',
-    adminPassword: '',
+    adminPasswordHash: '',
     sessionSecret: '',
     // Set NUXT_TELEGRAM_BOT_TOKEN and NUXT_TELEGRAM_CHAT_ID to enable notifications.
     telegramBotToken: '',

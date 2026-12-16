@@ -2,7 +2,7 @@
 import type { AdminBookingsResponse } from '#shared/types/api'
 import type { BookingStatus } from '#shared/utils/booking'
 
-definePageMeta({ middleware: 'admin', layout: 'admin' })
+definePageMeta({ layout: 'admin' })
 
 const state = reactive({
   status: 'all' as 'all' | BookingStatus,
@@ -134,7 +134,7 @@ useHead({ title: 'Backoffice · Reservasi' })
             <td>
               <div class="table-actions">
                 <button
-                  v-if="booking.status !== 'confirmed' && booking.status !== 'cancelled'"
+                  v-if="booking.status === 'pending_payment'"
                   class="btn btn-sm"
                   :disabled="busyId === booking.id"
                   @click="updateStatus(booking.id, 'confirmed')"

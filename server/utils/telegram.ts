@@ -8,11 +8,6 @@ export function escapeTelegramHtml(value: unknown): string {
     .replace(/>/g, '&gt;')
 }
 
-function bindingValue(env: unknown, key: string): unknown {
-  if (typeof env !== 'object' || env === null || !(key in env)) return undefined
-  return (env as Record<string, unknown>)[key]
-}
-
 /**
  * Send a Telegram message when a bot token and chat id are configured.
  * Failures never break the booking flow.
@@ -22,24 +17,15 @@ export async function notifyTelegram(event: H3Event, text: string): Promise<bool
   // NUXT_* is the documented name; the bare names support workers that were
   // configured before the runtimeConfig mapping existed. Read the Worker
   // bindings directly so this also works when process.env is not populated.
-  const cloudflare = event.context.cloudflare
-  const bindings = typeof cloudflare === 'object' && cloudflare !== null && 'env' in cloudflare
-    ? cloudflare.env
-    : undefined
-  const candidates = [
-    config.telegramBotToken,
-    bindingValue(bindings, 'NUXT_TELEGRAM_BOT_TOKEN'),
-    bindingValue(bindings, 'TELEGRAM_BOT_TOKEN'),
-    process.env.TELEGRAM_BOT_TOKEN,
-  ]
-  const chatCandidates = [
-    config.telegramChatId,
-    bindingValue(bindings, 'NUXT_TELEGRAM_CHAT_ID'),
-    bindingValue(bindings, 'TELEGRAM_CHAT_ID'),
-    process.env.TELEGRAM_CHAT_ID,
-  ]
-  const token = candidates.find((value): value is string => typeof value === 'string' && value.length > 0)
-  const chatId = chatCandidates.find((value): value is string => typeof value === 'string' && value.length > 0)
+  const bindings = (event.context as any)?.cloudflare?.env ?? {}
+  const token = config.telegramBotToken
+    || bindings.NUXT_TELEGRAM_BOT_TOKEN
+    || bindings.TELEGRAM_BOT_TOKEN
+    || process.env.TELEGRAM_BOT_TOKEN
+  const chatId = config.telegramChatId
+    || bindings.NUXT_TELEGRAM_CHAT_ID
+    || bindings.TELEGRAM_CHAT_ID
+    || process.env.TELEGRAM_CHAT_ID
   if (!token || !chatId) return false
 
   try {
@@ -63,19 +49,17 @@ export async function notifyTelegram(event: H3Event, text: string): Promise<bool
 }
 
 /**
- * Schedule a notification without blocking the HTTP response. On Cloudflare
- * the execution context keeps the request alive until the promise settles;
- * notifyTelegram already swallows failures.
+ * FIX(perf): notifications must not delay the booking/payment response, and a
+ * slow Telegram API must never keep a guest waiting. `event.waitUntil` (Nitro)
+ * keeps the promise alive after the response; the fallback covers plain h3
+ * (tests) where it does not exist.
  */
-export function scheduleTelegramNotification(event: H3Event, text: string): void {
-  const promise = notifyTelegram(event, text)
-  const cloudflare = event.context.cloudflare
-  const cfContext = typeof cloudflare === 'object' && cloudflare !== null && 'context' in cloudflare
-    ? cloudflare.context
-    : undefined
-  if (cfContext && typeof cfContext === 'object' && 'waitUntil' in cfContext && typeof cfContext.waitUntil === 'function') {
-    cfContext.waitUntil(promise)
+export function notifyTelegramInBackground(event: H3Event, text: string): void {
+  const task = notifyTelegram(event, text)
+  const waitUntil = (event as H3Event & { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil
+  if (typeof waitUntil === 'function') {
+    waitUntil.call(event, task)
     return
   }
-  void promise
+  void task
 }

@@ -11,8 +11,8 @@ async function login() {
     await $fetch('/api/admin/login', { method: 'POST', body: { email: email.value, password: password.value } })
     await navigateTo('/admin')
   }
-  catch (err: unknown) {
-    error.value = apiErrorMessage(err, 'Email atau password salah.')
+  catch (err: any) {
+    error.value = err?.data?.statusMessage || 'Email atau password salah.'
   }
   finally {
     submitting.value = false
@@ -20,6 +20,17 @@ async function login() {
 }
 
 useHead({ title: 'Backoffice · Villa Senja' })
+
+// FIX: skip the login form when a valid session already exists.
+onMounted(async () => {
+  try {
+    await $fetch('/api/admin/me')
+    await navigateTo('/admin')
+  }
+  catch {
+    // Not signed in: stay on the form.
+  }
+})
 </script>
 
 <template>
@@ -31,7 +42,7 @@ useHead({ title: 'Backoffice · Villa Senja' })
       <form @submit.prevent="login">
         <div class="field">
           <label for="email">Email</label>
-          <input id="email" v-model="email" class="input" type="email" required autofocus placeholder="Email admin">
+          <input id="email" v-model="email" class="input" type="email" required autofocus placeholder="admin@example.com">
         </div>
         <div class="field">
           <label for="password">Password</label>

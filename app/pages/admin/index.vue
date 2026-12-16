@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AdminDashboardResponse } from '#shared/types/api'
 
-definePageMeta({ middleware: 'admin', layout: 'admin' })
+definePageMeta({ layout: 'admin' })
 
 const { data: dashboard, refresh } = await useFetch<AdminDashboardResponse>('/api/admin/dashboard')
 

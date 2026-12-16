@@ -1,15 +1,15 @@
 import { eq } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings, villas } from '../../database/schema'
-import { expireStaleBookingsIfDue } from '../../utils/bookings'
-import { enforcePublicRateLimit } from '../../utils/rateLimit'
-import { toPublicBooking } from '../../utils/publicBooking'
+import { expireStaleBookings } from '../../utils/bookings'
+import { enforcePublicRateLimit } from '../../utils/rate-limit'
+import { sanitizeBookingForPublic } from '../../utils/sanitize'
 
 export default defineEventHandler(async (event) => {
   const code = (getRouterParam(event, 'code') ?? '').toUpperCase()
   const db = useDB(event)
-  await enforcePublicRateLimit(event, db, 'booking-read', 120, 60)
-  await expireStaleBookingsIfDue(db)
+  await enforcePublicRateLimit(event, db, 'booking-read', 120, 60_000)
+  await expireStaleBookings(db)
 
   const row = await db
     .select({ booking: bookings, villa: villas })
@@ -22,12 +22,5 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
 
-  // The expiry sweep is throttled; never report a past-deadline pending
-  // booking as still payable when its deadline has already passed.
-  const nowIso = new Date().toISOString()
-  const effective = row.booking.status === 'pending_payment'
-    && (!row.booking.paymentExpiresAt || row.booking.paymentExpiresAt <= nowIso)
-    ? { ...row.booking, status: 'expired' as const }
-    : row.booking
-  return toPublicBooking(effective, row.villa)
+  return sanitizeBookingForPublic({ ...row.booking, villa: row.villa })
 })

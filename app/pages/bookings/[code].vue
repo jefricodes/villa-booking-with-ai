@@ -110,12 +110,6 @@ const countdownLabel = computed(() => {
 const timerUrgent = computed(() => remainingSeconds.value > 0 && remainingSeconds.value <= 120)
 const timerProgress = computed(() => Math.max(0, Math.min(100, (remainingSeconds.value / PAYMENT_WINDOW_SECONDS) * 100)))
 
-function isGoneError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false
-  if ('statusCode' in err && err.statusCode === 410) return true
-  return 'data' in err && !!err.data && typeof err.data === 'object' && 'statusCode' in err.data && err.data.statusCode === 410
-}
-
 async function pay() {
   if (timeUp.value) return
   actionError.value = ''
@@ -127,7 +121,11 @@ async function pay() {
   }
   catch (err: unknown) {
     actionError.value = apiErrorMessage(err, 'Terjadi kesalahan.')
-    if (isGoneError(err)) {
+    // The API signals a closed payment window with 409.
+    const status = (err as { statusCode?: number, status?: number, data?: { statusCode?: number } })?.statusCode
+      ?? (err as { status?: number })?.status
+      ?? (err as { data?: { statusCode?: number } })?.data?.statusCode
+    if (status === 409) {
       await refresh()
     }
   }
@@ -175,22 +173,20 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
           </div>
           <StatusBadge :status="booking.status" />
         </div>
-        <p class="muted">Dibuat {{ formatDateTimeVilla(booking.createdAt) }} · {{ booking.villa.name }}</p>
+        <p class="muted">Dibuat {{ formatDateTimeVilla(booking.createdAt) }} · {{ booking.villa?.name }}</p>
 
         <div class="card mt-3">
           <div class="spec-list">
-            <div class="spec"><span>Villa</span><strong>{{ booking.villa.name }}</strong></div>
+            <div class="spec"><span>Villa</span><strong>{{ booking.villa?.name }}</strong></div>
             <div class="spec"><span>Check-in</span><strong>{{ formatDateID(booking.checkIn) }}</strong></div>
             <div class="spec"><span>Check-out</span><strong>{{ formatDateID(booking.checkOut) }}</strong></div>
             <div class="spec"><span>Durasi</span><strong>{{ booking.nights }} malam</strong></div>
-            <div class="spec"><span>Tamu</span><strong>{{ booking.guestName }} · {{ booking.guests }} orang</strong></div>
-            <div class="spec"><span>Email</span><strong>{{ booking.guestEmail }}</strong></div>
-            <div class="spec"><span>Telepon</span><strong>{{ booking.guestPhone }}</strong></div>
+            <div class="spec"><span>Tamu</span><strong>{{ booking.guests }} orang</strong></div>
           </div>
 
           <div class="summary-box">
             <div class="summary-line">
-              <span>{{ formatIDR(booking.villa.pricePerNight) }} × {{ booking.nights }} malam</span>
+              <span>{{ formatIDR(booking.villa?.pricePerNight ?? 0) }} × {{ booking.nights }} malam</span>
               <span>{{ formatIDR(booking.totalPrice) }}</span>
             </div>
             <div class="summary-line total">
@@ -254,7 +250,7 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
             <strong>Waktu pembayaran habis.</strong><br>
             Villa sudah dilepas dan bisa dipesan orang lain.
           </div>
-          <NuxtLink :to="`/villas/${booking.villa.slug}`" class="btn btn-block mt-2">Pesan villa ini lagi</NuxtLink>
+          <NuxtLink v-if="booking.villa" :to="`/villas/${booking.villa.slug}`" class="btn btn-block mt-2">Pesan villa ini lagi</NuxtLink>
           <NuxtLink to="/villas" class="btn btn-outline btn-block mt-2">Lihat villa lain</NuxtLink>
         </template>
 

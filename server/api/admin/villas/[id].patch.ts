@@ -6,6 +6,8 @@ import { requireAdmin } from '../../../utils/auth'
 import { parseInput } from '../../../utils/validation'
 
 const updateInput = z.object({
+  // FIX: min 1 prevents an emptied input ("") from coercing to 0 and silently
+  // making a villa free.
   pricePerNight: z.coerce.number().int().min(1).optional(),
   capacity: z.coerce.number().int().min(1).max(20).optional(),
   active: z.boolean().optional(),

@@ -7,8 +7,9 @@ import { parseInput } from '../../../../../utils/validation'
 
 const imageInput = z.object({
   url: z.string().trim().min(1).max(1000).refine(
-    value => value.startsWith('/') || /^https?:\/\//i.test(value),
-    'URL harus diawali / atau http(s)://',
+    // FIX: reject protocol-relative "//host" URLs; only local "/path" or http(s)://.
+    value => (value.startsWith('/') && !value.startsWith('//')) || /^https?:\/\//i.test(value),
+    'URL harus diawali / (lokal) atau http(s)://',
   ),
   alt: z.string().trim().max(200).optional(),
 })

@@ -36,32 +36,27 @@ export interface AvailabilityResponse {
 }
 
 export interface VillaSummary {
-  id: number
-  slug: string
   name: string
+  slug: string
   pricePerNight: number
 }
 
 /**
- * Public booking view. The booking code is a bearer secret, so contact
- * details are masked and internal notes / database ids are never exposed.
+ * Public booking view. Whitelist only: contact details, internal notes, and
+ * database ids are never exposed by public endpoints.
  */
 export interface PublicBooking {
   code: string
-  villaId: number
-  guestName: string
-  guestEmail: string
-  guestPhone: string
+  status: BookingStatus
   checkIn: string
   checkOut: string
   guests: number
   nights: number
   totalPrice: number
-  status: BookingStatus
-  createdAt: string
+  createdAt: string | null
   paymentExpiresAt: string | null
   paidAt: string | null
-  villa: VillaSummary
+  villa?: VillaSummary
 }
 
 export interface AdminBooking {

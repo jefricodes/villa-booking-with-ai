@@ -1,6 +1,5 @@
 import { sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import { BOOKING_STATUSES } from '../../shared/utils/booking'
 
 export const villas = sqliteTable('villas', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -20,7 +19,7 @@ export const villaImages = sqliteTable('villa_images', {
   url: text('url').notNull(),
   alt: text('alt').notNull().default(''),
   sortOrder: integer('sort_order').notNull().default(0),
-  createdAt: text('created_at').notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+  createdAt: text('created_at').notNull().default(sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`),
 }, (t) => [
   index('villa_images_villa_idx').on(t.villaId, t.sortOrder),
 ])
@@ -37,9 +36,9 @@ export const bookings = sqliteTable('bookings', {
   guests: integer('guests').notNull().default(1),
   nights: integer('nights').notNull(),
   totalPrice: integer('total_price').notNull(),
-  status: text('status', { enum: BOOKING_STATUSES }).notNull().default('pending_payment'),
+  status: text('status').notNull().default('pending_payment'),
   notes: text('notes'),
-  createdAt: text('created_at').notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+  createdAt: text('created_at').notNull().default(sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`),
   paymentExpiresAt: text('payment_expires_at'),
   paidAt: text('paid_at'),
 }, (t) => [
@@ -47,13 +46,25 @@ export const bookings = sqliteTable('bookings', {
   index('bookings_status_idx').on(t.status),
 ])
 
+/**
+ * Security state for the stateless admin session cookie. A single row (id = 1)
+ * records the moment all sessions issued before it became invalid, which is
+ * what makes "logout all devices" possible without storing every session.
+ */
+export const authState = sqliteTable('auth_state', {
+  id: integer('id').primaryKey(),
+  sessionsValidAfter: text('sessions_valid_after').notNull().default('1970-01-01T00:00:00.000Z'),
+})
+
+/**
+ * Fixed-window counters for throttling login and booking creation. Stored in
+ * D1 so every Worker isolate shares the same window.
+ */
 export const rateLimits = sqliteTable('rate_limits', {
-  key: text('key').primaryKey(),
-  count: integer('count').notNull(),
-  resetAt: text('reset_at').notNull(),
-}, (t) => [
-  index('rate_limits_reset_idx').on(t.resetAt),
-])
+  bucket: text('bucket').primaryKey(),
+  windowStart: integer('window_start').notNull(),
+  count: integer('count').notNull().default(0),
+})
 
 export type Villa = typeof villas.$inferSelect
 export type VillaImage = typeof villaImages.$inferSelect

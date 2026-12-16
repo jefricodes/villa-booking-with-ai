@@ -1,9 +1,34 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8f9c814c-5cb5-4c01-8784-ebbccbbf072d",
-  "prevId": "13559425-1814-4d03-90dd-3fcc9a30ec84",
+  "id": "9bfe8817-8576-4527-a06f-fbd7397f8491",
+  "prevId": "100515aa-2474-4f7f-bf73-9dd67a916d32",
   "tables": {
+    "auth_state": {
+      "name": "auth_state",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sessions_valid_after": {
+          "name": "sessions_valid_after",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'1970-01-01T00:00:00.000Z'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "bookings": {
       "name": "bookings",
       "columns": {
@@ -106,7 +131,7 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+          "default": "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
         },
         "payment_expires_at": {
           "name": "payment_expires_at",
@@ -170,10 +195,17 @@
     "rate_limits": {
       "name": "rate_limits",
       "columns": {
-        "key": {
-          "name": "key",
+        "bucket": {
+          "name": "bucket",
           "type": "text",
           "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "integer",
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -182,25 +214,11 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "reset_at": {
-          "name": "reset_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
+          "autoincrement": false,
+          "default": 0
         }
       },
-      "indexes": {
-        "rate_limits_reset_idx": {
-          "name": "rate_limits_reset_idx",
-          "columns": [
-            "reset_at"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -252,7 +270,7 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+          "default": "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
         }
       },
       "indexes": {

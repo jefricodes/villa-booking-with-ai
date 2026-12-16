@@ -1,8 +1,9 @@
+import { pbkdf2Sync } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { bookings, villas, villaImages } from '../server/database/schema'
 import type { AppDB } from '../server/utils/db'
-import { signAdminToken } from '../server/utils/auth'
+import { createSessionToken } from '../server/utils/auth'
 import { addDaysISO, todayISO } from '../shared/utils/dates'
 import { createTestDatabase } from './helpers/d1'
 import { createHandlerClient } from './helpers/h3'
@@ -28,6 +29,12 @@ import type {
 const ADMIN_EMAIL = 'owner@example.com'
 const ADMIN_PASSWORD = 'strong-password-987'
 const SESSION_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+const SALT_HEX = '00112233445566778899aabbccddeeff'
+
+function hashPassword(password: string): string {
+  const hash = pbkdf2Sync(password, Buffer.from(SALT_HEX, 'hex'), 10_000, 32, 'sha256')
+  return `pbkdf2-sha256$10000$${SALT_HEX}$${hash.toString('hex')}`
+}
 
 let db: AppDB
 let closeDb: (() => Promise<void>) | undefined
@@ -48,7 +55,7 @@ function postJson(body: unknown, headers: Record<string, string> = {}): RequestI
 }
 
 async function adminCookie(): Promise<string> {
-  const token = await signAdminToken(SESSION_SECRET, Date.now() + 60_000)
+  const token = await createSessionToken(SESSION_SECRET, { role: 'admin' })
   return `villa_admin=${token}`
 }
 
@@ -80,7 +87,7 @@ beforeAll(async () => {
   setTestDb(db)
   setTestConfig({
     adminEmail: ADMIN_EMAIL,
-    adminPassword: ADMIN_PASSWORD,
+    adminPasswordHash: hashPassword(ADMIN_PASSWORD),
     sessionSecret: SESSION_SECRET,
     telegramBotToken: '',
     telegramChatId: '',
@@ -97,7 +104,7 @@ beforeEach(async () => {
 })
 
 describe('public booking lookup handler', () => {
-  it('masks contact details and omits notes', async () => {
+  it('returns a whitelisted booking shape without contact details or notes', async () => {
     const booking = await createBooking({
       guestName: 'Tamu Rahasia',
       guestEmail: 'tamu@example.com',
@@ -111,10 +118,10 @@ describe('public booking lookup handler', () => {
     expect(response.status).toBe(200)
     const body = await response.json() as PublicBooking & Record<string, unknown>
     expect(body.code).toBe(booking.code)
-    expect(body.guestEmail).toBe('ta***@example.com')
-    expect(body.guestPhone).toBe('•••• 7890')
-    expect('notes' in body).toBe(false)
-    expect('id' in body).toBe(false)
+    expect(body.villa?.name).toBeTruthy()
+    for (const field of ['guestEmail', 'guestPhone', 'guestName', 'notes', 'id']) {
+      expect(body).not.toHaveProperty(field)
+    }
   })
 
   it('reports a past-deadline pending booking as expired', async () => {
@@ -150,7 +157,7 @@ describe('payment and cancel handlers', () => {
     await pay(`/api/bookings/${paidBooking.code}/pay`, postJson({}, { 'cf-connecting-ip': nextIp() }))
     const cancelPaid = createHandlerClient(cancelHandler, { params: { code: paidBooking.code } })
     const cancelPaidResponse = await cancelPaid(`/api/bookings/${paidBooking.code}/cancel`, postJson({}, { 'cf-connecting-ip': nextIp() }))
-    expect(cancelPaidResponse.status).toBe(400)
+    expect(cancelPaidResponse.status).toBe(409)
 
     const cancelledBooking = await createBooking()
     const cancel = createHandlerClient(cancelHandler, { params: { code: cancelledBooking.code } })
@@ -160,14 +167,14 @@ describe('payment and cancel handlers', () => {
 
     const payCancelled = createHandlerClient(payHandler, { params: { code: cancelledBooking.code } })
     const payCancelledResponse = await payCancelled(`/api/bookings/${cancelledBooking.code}/pay`, postJson({}, { 'cf-connecting-ip': nextIp() }))
-    expect(payCancelledResponse.status).toBe(400)
+    expect(payCancelledResponse.status).toBe(409)
   })
 
-  it('returns 410 and expires a booking whose payment deadline passed', async () => {
+  it('rejects paying an expired booking and keeps it expired', async () => {
     const booking = await createBooking({ paymentExpiresAt: '2020-01-01T00:00:00.000Z' })
     const pay = createHandlerClient(payHandler, { params: { code: booking.code } })
     const response = await pay(`/api/bookings/${booking.code}/pay`, postJson({}, { 'cf-connecting-ip': nextIp() }))
-    expect(response.status).toBe(410)
+    expect(response.status).toBe(409)
     const row = await db.select().from(bookings).where(sql`${bookings.id} = ${booking.id}`).get()
     expect(row?.status).toBe('expired')
   })
@@ -263,7 +270,7 @@ describe('admin auth and paginated bookings handler', () => {
     const ok = await login('/api/admin/login', postJson({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }, { 'cf-connecting-ip': nextIp() }))
     expect(ok.status).toBe(200)
     const cookie = ok.headers.get('set-cookie')?.split(';')[0] ?? ''
-    expect(cookie).toContain('villa_admin=')
+    expect(cookie).toContain('villa_admin=v2.')
 
     const list = createHandlerClient(adminBookingsHandler)
     const unauthorized = await list('/api/admin/bookings', { headers: { 'cf-connecting-ip': nextIp() } })
