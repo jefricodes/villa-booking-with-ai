@@ -2,12 +2,7 @@ import { and, eq, gt, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import type { AppDB } from './db'
 import { bookings } from '../database/schema'
 import type { Booking } from '../database/schema'
-
-export const PAYMENT_WINDOW_MINUTES = 15
-export const PAYMENT_WINDOW_MS = PAYMENT_WINDOW_MINUTES * 60 * 1000
-
-export const BOOKING_STATUSES = ['pending_payment', 'confirmed', 'cancelled', 'expired'] as const
-export type BookingStatus = (typeof BOOKING_STATUSES)[number]
+import { PAYMENT_WINDOW_MS, type BookingStatus } from '../../shared/utils/booking'
 
 export const STATUS_LABELS: Record<BookingStatus, string> = {
   pending_payment: 'Menunggu pembayaran',
@@ -18,7 +13,9 @@ export const STATUS_LABELS: Record<BookingStatus, string> = {
 
 export function generateBookingCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  const bytes = crypto.getRandomValues(new Uint8Array(6))
+  // 10 characters from a 32-symbol alphabet (50 bits). Booking codes are bearer
+  // secrets for the public lookup endpoint, so 6 characters was too guessable.
+  const bytes = crypto.getRandomValues(new Uint8Array(10))
   const suffix = [...bytes].map(byte => alphabet[byte % alphabet.length]).join('')
   return `VB-${suffix}`
 }
@@ -39,8 +36,7 @@ export async function expireStaleBookings(db: AppDB): Promise<void> {
       lte(bookings.paymentExpiresAt, new Date().toISOString()),
     )!,
   )
-  // FIX(perf): public reads call this on every request. Probe first so the
-  // common case (nothing stale) does not issue a write against D1.
+  // Probe first so the common case (nothing stale) does not issue a write.
   const stale = await db
     .select({ id: bookings.id })
     .from(bookings)
@@ -117,14 +113,25 @@ export interface NewBookingValues {
  *
  * Active stays are confirmed bookings and pending bookings whose payment
  * window has not passed. Cancelled/expired bookings never block a date.
+ * An optional per-email pending cap is evaluated inside the same statement so
+ * concurrent requests from one email cannot exceed it.
  *
- * Returns the inserted row, or null when an active stay already overlaps.
+ * Returns the inserted row, or null when a predicate rejects the insert.
  */
 export async function insertBookingIfAvailable(
   db: AppDB,
   value: NewBookingValues,
+  options: { maxActivePendingPerEmail?: number } = {},
 ): Promise<Booking | null> {
   const now = new Date().toISOString()
+  const emailCap = options.maxActivePendingPerEmail === undefined
+    ? sql``
+    : sql`AND (
+        SELECT COUNT(*) FROM bookings AS pending
+        WHERE lower(pending.guest_email) = lower(${value.guestEmail})
+          AND pending.status = 'pending_payment'
+          AND pending.payment_expires_at > ${now}
+      ) < ${options.maxActivePendingPerEmail}`
   const result = await db.run(sql`
     INSERT INTO bookings (
       code, villa_id, guest_name, guest_email, guest_phone,
@@ -144,6 +151,7 @@ export async function insertBookingIfAvailable(
           OR (status = 'pending_payment' AND payment_expires_at > ${now})
         )
     )
+    ${emailCap}
   `)
 
   if (!result.meta.changes) return null

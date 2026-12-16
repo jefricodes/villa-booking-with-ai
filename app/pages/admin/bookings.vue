@@ -1,34 +1,48 @@
 <script setup lang="ts">
+import type { AdminBookingsResponse } from '#shared/types/api'
+import type { BookingStatus } from '#shared/utils/booking'
+
 definePageMeta({ layout: 'admin' })
 
-const { data: bookings, refresh, pending } = await useFetch<any[]>('/api/admin/bookings')
-
-const statusFilter = ref('all')
-const search = ref('')
+const state = reactive({
+  status: 'all' as 'all' | BookingStatus,
+  search: '',
+  page: 1,
+})
+const searchInput = ref('')
 const busyId = ref<number | null>(null)
 const actionError = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-const filtered = computed(() => {
-  const term = search.value.trim().toLowerCase()
-  return (bookings.value ?? []).filter((booking) => {
-    if (statusFilter.value !== 'all' && booking.status !== statusFilter.value) return false
-    if (!term) return true
-    return [booking.code, booking.guestName, booking.villaName, booking.guestEmail]
-      .some(value => String(value ?? '').toLowerCase().includes(term))
-  })
+watch(searchInput, (value) => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    state.search = value.trim()
+    state.page = 1
+  }, 300)
+})
+watch(() => state.status, () => { state.page = 1 })
+onBeforeUnmount(() => clearTimeout(searchTimer))
+
+const requestFetch = useRequestFetch()
+const { data, refresh, pending } = await useAsyncData('admin-bookings', () => requestFetch<AdminBookingsResponse>('/api/admin/bookings', {
+  query: {
+    status: state.status === 'all' ? undefined : state.status,
+    search: state.search || undefined,
+    page: state.page,
+  },
+}))
+watch([() => state.status, () => state.search, () => state.page], () => {
+  refresh()
 })
 
-const stats = computed(() => {
-  const list = bookings.value ?? []
-  return {
-    total: list.length,
-    pending: list.filter(b => b.status === 'pending_payment').length,
-    confirmed: list.filter(b => b.status === 'confirmed').length,
-    revenue: list.filter(b => b.status === 'confirmed').reduce((sum, b) => sum + Number(b.totalPrice), 0),
-  }
-})
+const bookings = computed(() => data.value?.items ?? [])
+const total = computed(() => data.value?.total ?? 0)
+const limit = computed(() => data.value?.limit ?? 25)
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)))
+const stats = computed(() => data.value?.stats ?? { total: 0, pending: 0, confirmed: 0, revenue: 0 })
 
-const filters = [
+const filters: Array<{ value: 'all' | BookingStatus, label: string }> = [
   { value: 'all', label: 'Semua' },
   { value: 'pending_payment', label: 'Menunggu bayar' },
   { value: 'confirmed', label: 'Terkonfirmasi' },
@@ -36,15 +50,15 @@ const filters = [
   { value: 'expired', label: 'Kedaluwarsa' },
 ]
 
-async function updateStatus(id: number, status: string) {
+async function updateStatus(id: number, status: BookingStatus) {
   actionError.value = ''
   busyId.value = id
   try {
     await $fetch(`/api/admin/bookings/${id}`, { method: 'PATCH', body: { status } })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = err?.data?.statusMessage || 'Gagal memperbarui reservasi.'
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal memperbarui reservasi.')
   }
   finally {
     busyId.value = null
@@ -76,12 +90,12 @@ useHead({ title: 'Backoffice · Reservasi' })
         v-for="filter in filters"
         :key="filter.value"
         class="btn btn-sm"
-        :class="statusFilter === filter.value ? '' : 'btn-outline'"
-        @click="statusFilter = filter.value"
+        :class="state.status === filter.value ? '' : 'btn-outline'"
+        @click="state.status = filter.value"
       >
         {{ filter.label }}
       </button>
-      <input v-model="search" class="input" placeholder="Cari kode, nama, villa…" aria-label="Cari reservasi">
+      <input v-model="searchInput" class="input" placeholder="Cari kode, nama, villa…" aria-label="Cari reservasi">
     </div>
 
     <div v-if="actionError" class="alert alert-error mb-2">{{ actionError }}</div>
@@ -100,7 +114,7 @@ useHead({ title: 'Backoffice · Reservasi' })
           </tr>
         </thead>
         <tbody>
-          <tr v-for="booking in filtered" :key="booking.id">
+          <tr v-for="booking in bookings" :key="booking.id">
             <td>
               <div class="code">{{ booking.code }}</div>
               <div class="muted" style="font-size:.75rem;">{{ formatDateTimeVilla(booking.createdAt) }}</div>
@@ -146,11 +160,33 @@ useHead({ title: 'Backoffice · Reservasi' })
               </div>
             </td>
           </tr>
-          <tr v-if="!filtered.length">
+          <tr v-if="!bookings.length">
             <td colspan="7" class="empty-state">Belum ada reservasi yang cocok.</td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div v-if="total > 0" class="toolbar" style="margin-top:1rem; justify-content:space-between;">
+      <span class="muted">{{ total }} reservasi · Halaman {{ state.page }} dari {{ totalPages }}</span>
+      <div class="row" style="gap:.5rem;">
+        <button
+          class="btn btn-sm btn-outline"
+          type="button"
+          :disabled="state.page <= 1 || pending"
+          @click="state.page--"
+        >
+          Sebelumnya
+        </button>
+        <button
+          class="btn btn-sm btn-outline"
+          type="button"
+          :disabled="state.page >= totalPages || pending"
+          @click="state.page++"
+        >
+          Berikutnya
+        </button>
+      </div>
     </div>
   </div>
 </template>

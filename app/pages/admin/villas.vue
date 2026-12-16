@@ -66,11 +66,6 @@ const rows = computed<VillaRow[]>(() => (villas.value ?? []).flatMap((villa) => 
   return [{ villa, draft, imageDraft }]
 }))
 
-function errorMessage(err: any): string {
-  const issue = err?.data?.data?.issues?.[0]
-  return issue?.message || err?.data?.statusMessage || 'Gagal menyimpan perubahan.'
-}
-
 async function saveSettings(id: number) {
   actionError.value = ''
   savedId.value = null
@@ -81,8 +76,8 @@ async function saveSettings(id: number) {
     savedId.value = id
     setTimeout(() => { if (savedId.value === id) savedId.value = null }, 2500)
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     savingId.value = null
@@ -103,8 +98,8 @@ async function addImage(villa: AdminVilla) {
     draft.alt = ''
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     addingId.value = null
@@ -118,8 +113,8 @@ async function moveImage(villaId: number, imageId: number, move: 'up' | 'down') 
     await $fetch(`/api/admin/villas/${villaId}/images/${imageId}`, { method: 'PATCH', body: { move } })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     busyImage.value = null
@@ -131,9 +126,10 @@ async function saveAlt(villaId: number, image: AdminVillaImage) {
   busyImage.value = image.id
   try {
     await $fetch(`/api/admin/villas/${villaId}/images/${image.id}`, { method: 'PATCH', body: { alt: image.alt } })
+    await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     busyImage.value = null
@@ -148,8 +144,8 @@ async function removeImage(villaId: number, imageId: number) {
     await $fetch(`/api/admin/villas/${villaId}/images/${imageId}`, { method: 'DELETE' })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Gagal menyimpan perubahan.')
   }
   finally {
     busyImage.value = null

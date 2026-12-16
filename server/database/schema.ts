@@ -19,7 +19,7 @@ export const villaImages = sqliteTable('villa_images', {
   url: text('url').notNull(),
   alt: text('alt').notNull().default(''),
   sortOrder: integer('sort_order').notNull().default(0),
-  createdAt: text('created_at').notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdAt: text('created_at').notNull().default(sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`),
 }, (t) => [
   index('villa_images_villa_idx').on(t.villaId, t.sortOrder),
 ])
@@ -38,7 +38,7 @@ export const bookings = sqliteTable('bookings', {
   totalPrice: integer('total_price').notNull(),
   status: text('status').notNull().default('pending_payment'),
   notes: text('notes'),
-  createdAt: text('created_at').notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdAt: text('created_at').notNull().default(sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`),
   paymentExpiresAt: text('payment_expires_at'),
   paidAt: text('paid_at'),
 }, (t) => [
@@ -57,8 +57,8 @@ export const authState = sqliteTable('auth_state', {
 })
 
 /**
- * FIX(security): fixed-window counters for throttling login and booking
- * creation. Stored in D1 so every Worker isolate shares the same window.
+ * Fixed-window counters for throttling login and booking creation. Stored in
+ * D1 so every Worker isolate shares the same window.
  */
 export const rateLimits = sqliteTable('rate_limits', {
   bucket: text('bucket').primaryKey(),

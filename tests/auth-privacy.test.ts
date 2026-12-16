@@ -325,11 +325,12 @@ describe('public booking sanitization', () => {
     await seedBooking()
     const token = await auth.createSessionToken(TEST_SECRET, { role: 'admin' })
     const response = await request('/api/admin/bookings', { headers: cookie(token) })
-    const rows = await response.json() as Array<Record<string, any>>
+    const body = await response.json() as { items: Array<Record<string, any>>, total: number }
 
     expect(response.status).toBe(200)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({
+    expect(body.items).toHaveLength(1)
+    expect(body.total).toBe(1)
+    expect(body.items[0]).toMatchObject({
       guestEmail: 'tamu@example.com',
       guestPhone: '08123456789',
       notes: 'catatan internal tamu',

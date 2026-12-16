@@ -36,6 +36,34 @@
       "when": 1797213263881,
       "tag": "0004_misty_wrecking_crew",
       "breakpoints": true
+    },
+    {
+      "idx": 9999,
+      "version": "6",
+      "when": 1797300009999,
+      "tag": "9999_seed_villas",
+      "breakpoints": true
+    },
+    {
+      "idx": 10000,
+      "version": "6",
+      "when": 1797300010000,
+      "tag": "10000_seed_villa_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 10001,
+      "version": "6",
+      "when": 1797300010001,
+      "tag": "10001_backfill_payment_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 10003,
+      "version": "6",
+      "when": 1797300010003,
+      "tag": "10003_iso_timestamps",
+      "breakpoints": true
     }
   ]
 }

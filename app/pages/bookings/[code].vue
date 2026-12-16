@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import type { PublicBooking } from '#shared/types/api'
+import { PAYMENT_WINDOW_SECONDS } from '#shared/utils/booking'
+
 const route = useRoute()
 const code = computed(() => String(route.params.code).toUpperCase())
 
-const { data: booking, error, refresh } = await useFetch<any>(() => `/api/bookings/${code.value}`)
+const { data: booking, error, refresh } = await useFetch<PublicBooking>(() => `/api/bookings/${code.value}`)
 
 const method = ref('transfer')
 const paying = ref(false)
@@ -32,7 +35,6 @@ async function copyCode() {
   setTimeout(() => { copied.value = false }, 2000)
 }
 
-const PAYMENT_WINDOW_SECONDS = 15 * 60
 const mounted = ref(false)
 const remainingSeconds = ref(0)
 const timeUp = ref(false)
@@ -108,24 +110,21 @@ const countdownLabel = computed(() => {
 const timerUrgent = computed(() => remainingSeconds.value > 0 && remainingSeconds.value <= 120)
 const timerProgress = computed(() => Math.max(0, Math.min(100, (remainingSeconds.value / PAYMENT_WINDOW_SECONDS) * 100)))
 
-function errorMessage(err: any): string {
-  return err?.data?.statusMessage || err?.data?.message || err?.statusMessage || err?.message || 'Terjadi kesalahan.'
-}
-
 async function pay() {
   if (timeUp.value) return
   actionError.value = ''
   paying.value = true
   try {
     await new Promise(resolve => setTimeout(resolve, 700))
-    await $fetch(`/api/bookings/${code.value}/pay`, { method: 'POST' })
+    await $fetch<PublicBooking>(`/api/bookings/${code.value}/pay`, { method: 'POST' })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
-    // FIX: the API signals a closed payment window with 409, not 410, so the
-    // old check never refreshed the page.
-    const status = err?.statusCode ?? err?.status ?? err?.data?.statusCode
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Terjadi kesalahan.')
+    // The API signals a closed payment window with 409.
+    const status = (err as { statusCode?: number, status?: number, data?: { statusCode?: number } })?.statusCode
+      ?? (err as { status?: number })?.status
+      ?? (err as { data?: { statusCode?: number } })?.data?.statusCode
     if (status === 409) {
       await refresh()
     }
@@ -140,11 +139,11 @@ async function cancel() {
   actionError.value = ''
   cancelling.value = true
   try {
-    await $fetch(`/api/bookings/${code.value}/cancel`, { method: 'POST' })
+    await $fetch<PublicBooking>(`/api/bookings/${code.value}/cancel`, { method: 'POST' })
     await refresh()
   }
-  catch (err: any) {
-    actionError.value = errorMessage(err)
+  catch (err: unknown) {
+    actionError.value = apiErrorMessage(err, 'Terjadi kesalahan.')
   }
   finally {
     cancelling.value = false
@@ -174,11 +173,11 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
           </div>
           <StatusBadge :status="booking.status" />
         </div>
-        <p class="muted">Dibuat {{ formatDateTimeVilla(booking.createdAt) }} · {{ booking.villa.name }}</p>
+        <p class="muted">Dibuat {{ formatDateTimeVilla(booking.createdAt) }} · {{ booking.villa?.name }}</p>
 
         <div class="card mt-3">
           <div class="spec-list">
-            <div class="spec"><span>Villa</span><strong>{{ booking.villa.name }}</strong></div>
+            <div class="spec"><span>Villa</span><strong>{{ booking.villa?.name }}</strong></div>
             <div class="spec"><span>Check-in</span><strong>{{ formatDateID(booking.checkIn) }}</strong></div>
             <div class="spec"><span>Check-out</span><strong>{{ formatDateID(booking.checkOut) }}</strong></div>
             <div class="spec"><span>Durasi</span><strong>{{ booking.nights }} malam</strong></div>
@@ -187,7 +186,7 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
 
           <div class="summary-box">
             <div class="summary-line">
-              <span>{{ formatIDR(booking.villa.pricePerNight) }} × {{ booking.nights }} malam</span>
+              <span>{{ formatIDR(booking.villa?.pricePerNight ?? 0) }} × {{ booking.nights }} malam</span>
               <span>{{ formatIDR(booking.totalPrice) }}</span>
             </div>
             <div class="summary-line total">
@@ -251,7 +250,7 @@ useHead(() => ({ title: booking.value ? `Reservasi ${booking.value.code} · Vill
             <strong>Waktu pembayaran habis.</strong><br>
             Villa sudah dilepas dan bisa dipesan orang lain.
           </div>
-          <NuxtLink :to="`/villas/${booking.villa.slug}`" class="btn btn-block mt-2">Pesan villa ini lagi</NuxtLink>
+          <NuxtLink v-if="booking.villa" :to="`/villas/${booking.villa.slug}`" class="btn btn-block mt-2">Pesan villa ini lagi</NuxtLink>
           <NuxtLink to="/villas" class="btn btn-outline btn-block mt-2">Lihat villa lain</NuxtLink>
         </template>
 

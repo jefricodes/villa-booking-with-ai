@@ -14,7 +14,7 @@ useHead({ title: 'Cek reservasi · Villa Senja' })
         <h1>Cek reservasi</h1>
         <p class="muted">Masukkan kode reservasi yang kamu terima setelah memesan.</p>
         <form class="lookup" @submit.prevent="open">
-          <input v-model="code" class="input" placeholder="VB-XXXXXX" aria-label="Kode reservasi" autofocus>
+          <input v-model="code" class="input" placeholder="VB-XXXXXXXXXX" aria-label="Kode reservasi" maxlength="13" autofocus>
           <button class="btn" type="submit">Cari</button>
         </form>
       </div>

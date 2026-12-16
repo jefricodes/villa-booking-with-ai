@@ -1,7 +1,8 @@
 import type { H3Event } from 'h3'
-import { createError, getHeader, getRequestIP } from 'h3'
+import { createError, getHeader, getRequestIP, setResponseHeader } from 'h3'
 import { sql } from 'drizzle-orm'
 import type { AppDB } from './db'
+import { getCloudflareEnv } from './db'
 
 export interface RateLimitResult {
   allowed: boolean
@@ -9,19 +10,30 @@ export interface RateLimitResult {
   retryAfterSeconds: number
 }
 
+interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>
+}
+
+function isRateLimitBinding(value: unknown): value is RateLimitBinding {
+  return typeof value === 'object'
+    && value !== null
+    && 'limit' in value
+    && typeof value.limit === 'function'
+}
+
 /**
- * FIX(security): best-effort client identity for throttling. Cloudflare puts
- * the real client IP in `cf-connecting-ip`; fall back to h3's IP detection.
+ * Best-effort client identity for throttling. Cloudflare puts the real client
+ * IP in `cf-connecting-ip`; fall back to h3's IP detection.
  */
 export function clientFingerprint(event: H3Event): string {
-  return getHeader(event, 'cf-connecting-ip')
+  return getHeader(event, 'cf-connecting-ip')?.trim()
     || getRequestIP(event, { xForwardedFor: true })
     || 'unknown'
 }
 
 /**
- * FIX(security): fixed-window counter stored in D1 so it is shared between
- * Worker isolates. The upsert + RETURNING is a single atomic statement.
+ * Fixed-window counter stored in D1 so it is shared between Worker isolates.
+ * The upsert + RETURNING is a single atomic statement.
  */
 export async function consumeRateLimit(
   db: AppDB,
@@ -55,9 +67,9 @@ export async function consumeRateLimit(
 }
 
 /**
- * FIX(security): throw a 429 when the caller exceeds the window. Fails open if
- * the limiter table is missing (migrations not applied yet) so throttling
- * infrastructure can never break login or bookings.
+ * Throw a 429 when the caller exceeds the window. Fails open if the limiter
+ * table is missing (migrations not applied yet) so throttling infrastructure
+ * can never break login or bookings.
  */
 export async function enforceRateLimit(
   event: H3Event,
@@ -74,6 +86,7 @@ export async function enforceRateLimit(
       windowMs,
     )
     if (!result.allowed) {
+      setResponseHeader(event, 'retry-after', result.retryAfterSeconds)
       throw createError({
         statusCode: 429,
         statusMessage: 'Terlalu banyak permintaan. Coba lagi sebentar lagi.',
@@ -85,4 +98,32 @@ export async function enforceRateLimit(
     if (error?.statusCode === 429) throw error
     console.error('Rate limiter unavailable', error)
   }
+}
+
+/**
+ * Public read endpoints use Cloudflare's edge rate-limit binding when present
+ * so hot paths do not write to D1 on every request. Falls back to the shared
+ * D1 counter when the binding is unavailable (tests / non-Workers runtimes).
+ */
+export async function enforcePublicRateLimit(
+  event: H3Event,
+  db: AppDB,
+  bucket: string,
+  limit: number,
+  windowMs: number,
+): Promise<void> {
+  const binding = getCloudflareEnv(event)?.PUBLIC_RATE_LIMIT
+  if (isRateLimitBinding(binding)) {
+    const key = `${bucket}:${clientFingerprint(event).slice(0, 100)}`
+    const { success } = await binding.limit({ key })
+    if (!success) {
+      setResponseHeader(event, 'retry-after', Math.ceil(windowMs / 1000))
+      throw createError({
+        statusCode: 429,
+        statusMessage: 'Terlalu banyak permintaan. Coba lagi sebentar lagi.',
+      })
+    }
+    return
+  }
+  await enforceRateLimit(event, db, bucket, limit, windowMs)
 }

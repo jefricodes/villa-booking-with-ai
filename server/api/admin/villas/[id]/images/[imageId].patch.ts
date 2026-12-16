@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { villaImages } from '../../../../../database/schema'
 import { requireAdmin } from '../../../../../utils/auth'
 import { parseInput } from '../../../../../utils/validation'
+import type { AppDB } from '../../../../../utils/db'
 
 const imageUpdate = z.object({
   alt: z.string().trim().max(200).optional(),
@@ -50,9 +51,11 @@ export default defineEventHandler(async (event) => {
       const reordered = [...gallery]
       reordered[index] = neighbour
       reordered[target] = current
-      for (const [position, item] of reordered.entries()) {
-        await db.update(villaImages).set({ sortOrder: position }).where(eq(villaImages.id, item.id))
-      }
+      const updates = reordered.map((item, position) =>
+        db.update(villaImages).set({ sortOrder: position }).where(eq(villaImages.id, item.id)),
+      )
+      // Drizzle's batch type requires a non-empty tuple; updates.length >= 2 here.
+      await db.batch(updates as unknown as Parameters<AppDB['batch']>[0])
     }
   }
 

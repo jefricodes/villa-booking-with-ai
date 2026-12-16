@@ -8,7 +8,7 @@ type VillaSummary = Pick<Villa, 'name' | 'slug' | 'pricePerNight'>
  * Whitelist only: never add guestEmail, guestPhone, notes, id, or internal
  * timestamps here. Admin endpoints return the full Drizzle row instead.
  */
-export interface PublicBooking {
+interface SanitizedBooking {
   code: string
   status: string
   checkIn: string
@@ -38,8 +38,8 @@ type SanitizableBooking = Pick<
   villa?: VillaSummary | null
 }
 
-export function sanitizeBookingForPublic(booking: SanitizableBooking): PublicBooking {
-  const result: PublicBooking = {
+export function sanitizeBookingForPublic(booking: SanitizableBooking): SanitizedBooking {
+  const result: SanitizedBooking = {
     code: booking.code,
     status: booking.status,
     checkIn: booking.checkIn,

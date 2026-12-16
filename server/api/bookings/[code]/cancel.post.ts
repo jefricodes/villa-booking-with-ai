@@ -2,11 +2,13 @@ import { eq } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings } from '../../../database/schema'
 import { cancelBookingIfPending, expireStaleBookings } from '../../../utils/bookings'
+import { enforceRateLimit } from '../../../utils/rate-limit'
 import { sanitizeBookingForPublic } from '../../../utils/sanitize'
 
 export default defineEventHandler(async (event) => {
   const code = (getRouterParam(event, 'code') ?? '').toUpperCase()
   const db = useDB(event)
+  await enforceRateLimit(event, db, 'booking-cancel', 20, 5 * 60 * 1000)
   await expireStaleBookings(db)
 
   const booking = await db.select().from(bookings).where(eq(bookings.code, code)).get()

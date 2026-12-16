@@ -1,71 +1,15 @@
 <script setup lang="ts">
+import type { AdminDashboardResponse } from '#shared/types/api'
+
 definePageMeta({ layout: 'admin' })
 
-const { data: bookings, refresh: refreshBookings } = await useFetch<any[]>('/api/admin/bookings')
-const { data: villas, refresh: refreshVillas } = await useFetch<any[]>('/api/admin/villas')
+const { data: dashboard, refresh } = await useFetch<AdminDashboardResponse>('/api/admin/dashboard')
 
-const DAY_MS = 86_400_000
-const today = todayISO()
-const horizonEnd = addDaysISO(today, 30)
-
-const stats = computed(() => {
-  const list = bookings.value ?? []
-  const confirmed = list.filter(booking => booking.status === 'confirmed')
-  return {
-    total: list.length,
-    pending: list.filter(booking => booking.status === 'pending_payment').length,
-    confirmed: confirmed.length,
-    revenue: confirmed.reduce((sum, booking) => sum + Number(booking.totalPrice), 0),
-  }
-})
-
-const months = computed(() => {
-  // Bucket by the villa's calendar month (Bali), not the server's UTC month,
-  // so a booking made late on the 31st lands in the right month.
-  const nowParts = new Intl.DateTimeFormat('en-US', {
-    timeZone: VILLA_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(new Date())
-  const getPart = (type: string) => Number(nowParts.find(part => part.type === type)?.value)
-  const year = getPart('year')
-  const monthIndex = getPart('month') - 1
-
-  const buckets: { key: string, label: string, total: number }[] = []
-  for (let i = 5; i >= 0; i--) {
-    const date = new Date(Date.UTC(year, monthIndex - i, 1))
-    buckets.push({
-      key: date.toISOString().slice(0, 7),
-      label: new Intl.DateTimeFormat('id-ID', { month: 'short', timeZone: 'UTC' }).format(date),
-      total: 0,
-    })
-  }
-  for (const booking of bookings.value ?? []) {
-    if (booking.status !== 'confirmed') continue
-    const bucket = buckets.find(item => item.key === String(booking.checkIn).slice(0, 7))
-    if (bucket) bucket.total += Number(booking.totalPrice)
-  }
-  return buckets
-})
+const stats = computed(() => dashboard.value?.stats ?? { total: 0, pending: 0, confirmed: 0, revenue: 0 })
+const months = computed(() => dashboard.value?.months ?? [])
+const occupancy = computed(() => dashboard.value?.occupancy ?? { nights: 0, capacity: 0, percent: 0 })
+const recent = computed(() => dashboard.value?.recent ?? [])
 const maxMonth = computed(() => Math.max(1, ...months.value.map(month => month.total)))
-
-function overlapNights(checkIn: string, checkOut: string): number {
-  const start = Math.max(Date.parse(checkIn), Date.parse(today))
-  const end = Math.min(Date.parse(checkOut), Date.parse(horizonEnd))
-  return end > start ? Math.round((end - start) / DAY_MS) : 0
-}
-
-const occupancy = computed(() => {
-  const active = (bookings.value ?? []).filter(booking => booking.status !== 'cancelled' && booking.status !== 'expired')
-  const nights = active.reduce((sum, booking) => sum + overlapNights(booking.checkIn, booking.checkOut), 0)
-  // FIX: only villas that are actually bookable count towards capacity; a
-  // hidden villa in the admin list used to inflate the denominator.
-  const bookableVillas = (villas.value ?? []).filter(villa => villa.active).length
-  const capacity = (bookableVillas || 5) * 30
-  return { nights, capacity, percent: Math.min(100, Math.round((nights / capacity) * 100)) }
-})
-
-const recent = computed(() => (bookings.value ?? []).slice(0, 6))
 
 const todayLabel = new Intl.DateTimeFormat('id-ID', {
   dateStyle: 'long',
@@ -73,7 +17,7 @@ const todayLabel = new Intl.DateTimeFormat('id-ID', {
 }).format(new Date())
 
 async function refreshAll() {
-  await Promise.all([refreshBookings(), refreshVillas()])
+  await refresh()
 }
 
 useHead({ title: 'Dashboard · Villa Senja' })
@@ -121,8 +65,7 @@ useHead({ title: 'Dashboard · Villa Senja' })
       <section class="panel">
         <div class="panel-head">
           <h2>Pendapatan</h2>
-          <!-- FIX: totals are grouped by check-in month, not payment month. -->
-          <span class="panel-note">per bulan menginap · 6 bulan terakhir</span>
+          <span class="panel-note">6 bulan terakhir</span>
         </div>
         <div class="bar-chart">
           <div v-for="month in months" :key="month.key" class="bar-col">

@@ -2,8 +2,9 @@ import { eq } from 'drizzle-orm'
 import { createError, getRouterParam } from 'h3'
 import { bookings, villas } from '../../../database/schema'
 import { confirmBookingIfPending, expireStaleBookings } from '../../../utils/bookings'
-import { formatDateID, formatIDR } from '../../../utils/dates'
+import { formatDateID, formatIDR } from '../../../../shared/utils/dates'
 import { escapeTelegramHtml, notifyTelegramInBackground } from '../../../utils/telegram'
+import { enforceRateLimit } from '../../../utils/rate-limit'
 import { sanitizeBookingForPublic } from '../../../utils/sanitize'
 
 /**
@@ -13,6 +14,7 @@ import { sanitizeBookingForPublic } from '../../../utils/sanitize'
 export default defineEventHandler(async (event) => {
   const code = (getRouterParam(event, 'code') ?? '').toUpperCase()
   const db = useDB(event)
+  await enforceRateLimit(event, db, 'booking-pay', 20, 5 * 60 * 1000)
   await expireStaleBookings(db)
 
   const booking = await db.select().from(bookings).where(eq(bookings.code, code)).get()
@@ -20,8 +22,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Reservasi tidak ditemukan' })
   }
 
-  // FIX(api-shape): resolve the villa once so every branch (including the
-  // idempotent "already confirmed" path) returns the same shape as the GET.
+  // Resolve the villa once so every branch (including the idempotent
+  // "already confirmed" path) returns the same shape as the GET.
   const villa = await db.select().from(villas).where(eq(villas.id, booking.villaId)).get()
 
   if (booking.status === 'cancelled') {
@@ -47,7 +49,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  // FIX(perf): don't block the payment response on Telegram.
+  // Don't block the payment response on Telegram.
   notifyTelegramInBackground(event, [
     '💳 <b>Pembayaran diterima</b>',
     `Kode: <code>${escapeTelegramHtml(updated.code)}</code>`,

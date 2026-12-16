@@ -1,5 +1,7 @@
 <script setup lang="ts">
-const { data: villas } = await useFetch<any[]>('/api/villas')
+import type { PublicVilla } from '#shared/types/api'
+
+const { data: villas } = await useFetch<PublicVilla[]>('/api/villas')
 useHead({ title: 'Villa · Villa Senja' })
 </script>
 

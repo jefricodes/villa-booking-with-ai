@@ -3,7 +3,8 @@ import { createError, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { bookings } from '../../../database/schema'
 import { requireAdmin } from '../../../utils/auth'
-import { BOOKING_STATUSES, findConflictingBooking, paymentDeadline } from '../../../utils/bookings'
+import { findConflictingBooking, paymentDeadline } from '../../../utils/bookings'
+import { BOOKING_STATUSES } from '../../../../shared/utils/booking'
 import { parseInput } from '../../../utils/validation'
 
 const updateInput = z.object({

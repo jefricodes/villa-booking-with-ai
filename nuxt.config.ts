@@ -13,15 +13,26 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
-    preset: 'cloudflare-module'
+    preset: 'cloudflare-module',
   },
   // Booking/admin responses contain guest data; never let a browser or proxy
-  // reuse them.
+  // reuse them. Public villa availability/booked ranges are dynamic too.
   routeRules: {
     '/api/admin/**': { headers: { 'cache-control': 'no-store' } },
     '/api/bookings/**': { headers: { 'cache-control': 'no-store' } },
+    '/api/villas/**': { headers: { 'cache-control': 'no-store' } },
     '/bookings/**': { headers: { 'cache-control': 'no-store' } },
     '/admin/**': { headers: { 'cache-control': 'no-store' } },
+    '/**': {
+      headers: {
+        'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        'strict-transport-security': 'max-age=31536000; includeSubDomains',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'strict-origin-when-cross-origin',
+        'x-frame-options': 'DENY',
+        'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+      },
+    },
   },
   runtimeConfig: {
     // Required in every environment (no defaults): set them in .dev.vars
