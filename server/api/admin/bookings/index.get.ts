@@ -84,6 +84,8 @@ export default defineEventHandler(async (event): Promise<AdminBookingsResponse> 
         revenue: sql<number>`coalesce(sum(CASE WHEN ${bookings.status} = 'confirmed' THEN ${bookings.totalPrice} ELSE 0 END), 0)`,
       })
       .from(bookings)
+      .innerJoin(villas, eq(bookings.villaId, villas.id))
+      .where(whereClause)
       .get(),
   ])
 

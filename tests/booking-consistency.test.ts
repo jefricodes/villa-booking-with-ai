@@ -199,4 +199,29 @@ describe('confirmation status guard', () => {
     const row = await db.select().from(bookings).where(eq(bookings.id, booking.id)).get()
     expect(row?.status).toBe('expired')
   })
+
+  it('allows only one of two concurrent admin reopens for overlapping dates', async () => {
+    const first = await seedBooking({ status: 'cancelled', ...STAY })
+    const second = await seedBooking({ status: 'cancelled', ...STAY })
+    const token = await auth.createSessionToken(TEST_SECRET, { role: 'admin' })
+    const patch = (bookingId: number) => request(`/api/admin/bookings/${bookingId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: `villa_admin=${token}` },
+      body: JSON.stringify({ status: 'pending_payment' }),
+    })
+
+    const responses = await Promise.all([patch(first.id), patch(second.id)])
+    expect(responses.map(response => response.status).sort((a, b) => a - b)).toEqual([200, 409])
+
+    const activeRows = await db
+      .select()
+      .from(bookings)
+      .where(and(
+        eq(bookings.villaId, 1),
+        eq(bookings.checkIn, STAY.checkIn),
+        eq(bookings.checkOut, STAY.checkOut),
+        inArray(bookings.status, ['pending_payment', 'confirmed']),
+      ))
+    expect(activeRows).toHaveLength(1)
+  })
 })

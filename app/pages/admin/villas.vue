@@ -35,18 +35,33 @@ const busyImage = ref<number | null>(null)
 const addingId = ref<number | null>(null)
 const actionError = ref('')
 
+const serverState = new Map<number, Draft>()
+
+function toDraft(villa: Pick<AdminVilla, 'pricePerNight' | 'capacity' | 'active'>): Draft {
+  return {
+    pricePerNight: villa.pricePerNight,
+    capacity: villa.capacity,
+    active: villa.active,
+  }
+}
+
+function sameDraft(a: Draft, b: Draft): boolean {
+  return a.pricePerNight === b.pricePerNight && a.capacity === b.capacity && a.active === b.active
+}
+
 // FIX(reactivity): seed draft state in a watcher instead of writing to
 // reactive state inside a computed. Mutating during a computed can trigger
-// extra renders and Vue warnings.
+// extra renders and Vue warnings. Refresh server values only for cards without
+// unsaved local edits.
 function seedDrafts(list: AdminVilla[]) {
   for (const villa of list) {
-    if (!drafts[villa.id]) {
-      drafts[villa.id] = {
-        pricePerNight: villa.pricePerNight,
-        capacity: villa.capacity,
-        active: villa.active,
-      }
+    const next = toDraft(villa)
+    const previous = serverState.get(villa.id)
+    const draft = drafts[villa.id]
+    if (!draft || !previous || sameDraft(draft, previous)) {
+      drafts[villa.id] = { ...next }
     }
+    serverState.set(villa.id, next)
     if (!newImages[villa.id]) {
       newImages[villa.id] = { url: '', alt: '' }
     }
@@ -71,7 +86,10 @@ async function saveSettings(id: number) {
   savedId.value = null
   savingId.value = id
   try {
-    await $fetch(`/api/admin/villas/${id}`, { method: 'PATCH', body: drafts[id] })
+    const updated = await $fetch<Pick<AdminVilla, 'pricePerNight' | 'capacity' | 'active'>>(`/api/admin/villas/${id}`, { method: 'PATCH', body: drafts[id] })
+    const saved = toDraft(updated)
+    serverState.set(id, { ...saved })
+    drafts[id] = { ...saved }
     await refresh()
     savedId.value = id
     setTimeout(() => { if (savedId.value === id) savedId.value = null }, 2500)

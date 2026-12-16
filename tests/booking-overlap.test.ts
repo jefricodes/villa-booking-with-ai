@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { bookings } from '../server/database/schema'
+import { bookings, villaImages } from '../server/database/schema'
 import type { Booking } from '../server/database/schema'
 import {
   cancelBookingIfPending,
@@ -179,6 +179,16 @@ describe('atomic booking writes', () => {
 
     const confirmed = await createBooking({ status: 'confirmed', paymentExpiresAt: null })
     expect(await cancelBookingIfPending(db, confirmed.id)).toBeNull()
+  })
+})
+
+describe('seed migrations', () => {
+  it('provides three default images for each seeded villa', async () => {
+    const images = await db.select().from(villaImages).all()
+    expect(images).toHaveLength(15)
+    for (const villaId of [1, 2, 3, 4, 5]) {
+      expect(images.filter(image => image.villaId === villaId)).toHaveLength(3)
+    }
   })
 })
 

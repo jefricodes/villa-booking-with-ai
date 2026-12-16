@@ -303,10 +303,12 @@ describe('admin auth and paginated bookings handler', () => {
     const search = await list('/api/admin/bookings?search=Alpha', { headers: { cookie, 'cf-connecting-ip': nextIp() } })
     const searchBody = await search.json() as AdminBookingsResponse
     expect(searchBody.items.map(item => item.code)).toEqual([first.code])
+    expect(searchBody.stats.total).toBe(1)
 
     const filtered = await list('/api/admin/bookings?status=confirmed', { headers: { cookie, 'cf-connecting-ip': nextIp() } })
     const filteredBody = await filtered.json() as AdminBookingsResponse
     expect(filteredBody.items.map(item => item.code)).toEqual(['PAGE-B'])
+    expect(filteredBody.stats).toEqual({ total: 1, pending: 0, confirmed: 1, revenue: 1_700_000 })
   })
 })
 
